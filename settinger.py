@@ -9,7 +9,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import acces
+import conteneurs
 import projets
+import variables
 from mesures import Mesures, programme
 from projets import distributions, norm
 
@@ -1134,13 +1136,44 @@ def access_action(d):
         raise Erreur("Action inconnue.")
 
 
+# ---------- Docker et .env ----------
+def docker_status(q):
+    if why := conteneurs.absence():
+        return {"off": why, "containers": []}
+    ports = listeners()
+    return {"off": None, "containers": [{**c, "schemes": {n: scheme(n, ports) for n in c["ports"] if n in ports}} for c in conteneurs.conteneurs()]}
+
+
+def docker_usage(q):
+    return None if conteneurs.absence() else {**conteneurs.place(), "free": shutil.disk_usage(HOME).free}
+
+
+env_cache = {"at": 0.0, "roots": None, "found": {}}
+
+
+def env_files():
+    roots = scan_roots(load())
+    if env_cache["roots"] != roots or time.monotonic() - env_cache["at"] > 30:
+        env_cache.update(roots=roots, found=variables.dossiers(roots), at=time.monotonic())
+    return env_cache["found"]
+
+
+def env_status(q):
+    return {"projects": [variables.resume(f, names) for f, names in sorted(env_files().items())]}
+
+
+def env_compare(q):
+    return variables.detail(env_files(), *(q.get(k, [""])[0] for k in ("path", "a", "b")))
+
+
 # ---------- HTTP ----------
 GET = {"/api/status": lambda q: status(), "/api/resources": lambda q: resources(), "/api/packages": lambda q: packages(q.get("path", [None])[0]),
-       "/api/disk": disk_status, "/api/project": project_detail, "/api/detect": detect, "/api/access": access,
+       "/api/disk": disk_status, "/api/project": project_detail, "/api/detect": detect, "/api/access": access, "/api/env": env_status, "/api/env/compare": env_compare,
+       "/api/docker": docker_status, "/api/docker/usage": docker_usage, "/api/docker/logs": lambda q: {"text": conteneurs.journal(q.get("id", [""])[0])},
        "/api/logs": lambda q: logs(q.get("id", [""])[0])}
 POST = {"/api/app": app_action, "/api/app/save": save_app, "/api/category": category_action, "/api/port/stop": stop_port,
         "/api/service": service_action, "/api/packages": package_job, "/api/disk": disk_action, "/api/project": project_action,
-        "/api/series/cancel": cancel_series, "/api/access": access_action}
+        "/api/series/cancel": cancel_series, "/api/access": access_action, "/api/docker": conteneurs.agir}
 
 
 class Handler(BaseHTTPRequestHandler):

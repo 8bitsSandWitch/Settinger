@@ -19,6 +19,8 @@
 - **Services et ports :** MySQL, PostgreSQL, Docker… et ce qui occupe chaque port.
 - **Ressources :** processeur, mémoire et chaque GPU, au total et par programme.
 - **Packages :** le poids des dépendances de chaque projet npm, pnpm, Yarn, Bun, Python et Flutter, package par package. En ajouter, en retirer, supprimer celles des projets oubliés et vider les caches.
+- **Docker :** les conteneurs, regroupés par projet Compose : démarrer, arrêter, relancer, lire le journal. Le poids des images et du cache, à supprimer quand rien ne les utilise.
+- **Fichiers .env :** les variables manquantes, vides ou en trop par rapport au modèle, sans jamais afficher une valeur. Alerte si un `.env` est suivi par git.
 - **Git et SSH :** l'identité qui signe chaque projet, avec une alerte si ce n'est pas la bonne. Créer une clé, copier sa partie publique, gérer les serveurs de `~/.ssh/config`, tester une connexion ou ouvrir un terminal.
 
 ![Poids des dépendances de chaque projet](docs/images/packages.png)
@@ -97,6 +99,8 @@ Utilisé sous Ubuntu 24.04. Pas encore testé en conditions réelles : Windows a
 - `settinger.py` : serveur, bibliothèque standard de Python uniquement.
 - `projets.py` : recherche des projets, poids des dépendances, détection des commandes, état git. Lecture seule.
 - `acces.py` : identités git, clés SSH et serveurs de `~/.ssh/config`.
+- `conteneurs.py` : Docker, avec la commande `docker`.
+- `variables.py` : comparaison des fichiers `.env`. Lecture seule.
 - `alerte.sh` : notification quand une app s'arrête sur une erreur.
 - `mesures.py` : processeur, GPU et mémoire par processus (en pause quand aucune page n'est ouverte). GPU Intel et AMD par `/proc`, NVIDIA par `nvidia-smi`.
 - `ui/` : interface React, Tailwind et shadcn/ui. Couleurs dans `ui/src/index.css`.

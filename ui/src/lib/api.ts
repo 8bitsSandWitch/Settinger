@@ -48,6 +48,20 @@ export type Repo = {
 };
 export type Access = { identities: Identity[]; repos: Repo[]; default: { name: string; email: string }; keys: SshKey[]; hosts: SshHost[]; terminal: boolean };
 
+export type EnvFile = { name: string; template: boolean; model: string | null; count: number; tracked: boolean; missing: number; empty: number };
+export type EnvProject = { path: string; files: EnvFile[] };
+export type EnvRow = { key: string; state: "missing" | "empty" | "extra" | "different" | "same" };
+export type Box = {
+  id: string; name: string; image: string; state: "running" | "paused" | "failed" | "stopped"; text: string; ports: number[]; schemes: Record<number, Scheme>;
+  since: string | null; project: string; service: string;
+};
+/** `off` : pourquoi Docker n'est pas utilisable. */
+export type DockerStatus = { off: string | null; containers: Box[] };
+export type DockerUsage = {
+  images: { id: string; tag: string | null; size: number; unique: number; created: string; used: boolean }[];
+  volumes: { name: string; size: number; used: boolean }[]; total: number; cache: number; free: number;
+};
+
 export async function api<T = { ok: true }>(url: string, body?: object): Promise<T> {
   let r: Response;
   try {

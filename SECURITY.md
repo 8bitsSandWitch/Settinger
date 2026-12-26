@@ -22,6 +22,8 @@ Projet personnel : les réponses se font selon disponibilité. Seule la dernièr
 - Clés SSH : le contenu d'une clé privée n'est jamais lu ni affiché. La phrase secrète d'une nouvelle clé n'est ni gardée ni visible dans la liste des processus.
 - `~/.ssh/config` : champs contrôlés, nouveau fichier validé par `ssh` avant remplacement, ancien fichier copié dans `~/.ssh/settinger-sauvegardes` (20 dernières versions).
 - Le test d'une connexion n'accepte jamais un serveur inconnu.
+- Fichiers `.env` : le serveur n'envoie à la page que le nom des variables et leur état, jamais une valeur.
+- Docker : les variables d'environnement des conteneurs ne sont pas lues. Un volume n'est jamais supprimé, une image utilisée non plus.
 
 ## Limites connues
 
