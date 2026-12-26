@@ -172,6 +172,15 @@ def save_app(d):
         save(cfg)
 
 
+def tunnel_port(tunnel, local, apps):
+    """Settinger lance des commandes : elle ne doit jamais devenir joignable depuis un serveur."""
+    port = tunnel.get("local") or local
+    if port == PORT:
+        raise Erreur(f"Le port {port} est celui de Settinger.")
+    if tunnel.get("reverse") and any(a["port"] == port and Path(a["cwd"]).expanduser().resolve().is_relative_to(ICI) for a in apps):
+        raise Erreur("Settinger ne se partage pas : elle peut lancer des commandes sur ce PC.")
+
+
 def save_tunnel(d):
     """Un tunnel est une app dont la commande est écrite par Settinger."""
     name = " ".join(str(d.get("name") or "").split())
@@ -179,8 +188,7 @@ def save_tunnel(d):
         raise Erreur("Donne un nom au tunnel.")
     hosts = acces.serveurs(acces.lire_config())
     tunnel, local = acces.verifier_tunnel(d, hosts)
-    if local == PORT:
-        raise Erreur(f"Le port {local} est celui de Settinger.")
+    tunnel_port(tunnel, local, load()["apps"])
     new = {"name": name, "cwd": str(HOME), "cmd": acces.commande_tunnel(tunnel, local, hosts), "port": local, "tunnel": tunnel}
     with config_lock:
         cfg = load()
@@ -199,14 +207,19 @@ def save_tunnel(d):
 reasons = {}  # tunnel en échec -> explication, lue une seule fois dans le journal
 
 
-def tunnel_info(app, state):
+def tunnel_info(app, state, ports=()):
     if not app.get("tunnel"):
         return None
     if state != "failed":
         reasons.pop(app["id"], None)
     elif app["id"] not in reasons:
         reasons[app["id"]] = acces.expliquer(logs(app["id"])["text"].rpartition("\nStarted ")[2]) or "La connexion a échoué. Le journal dit pourquoi."
-    return {**app["tunnel"], "web": app["tunnel"]["remote"] not in acces.SANS_PAGE, "explore": app["tunnel"]["remote"] in bases.BASES, "why": reasons.get(app["id"])}
+    t = app["tunnel"]
+    here = not t.get("reverse")
+    why = reasons.get(app["id"])
+    if not here and state == "running" and t["local"] not in ports:
+        why = f"Rien ne répond sur le port {t['local']} de ce PC. Démarre l'app."
+    return {"reverse": False, "local": app["port"], **t, "web": here and t["remote"] not in acces.SANS_PAGE, "explore": here and t["remote"] in bases.BASES, "why": why}
 
 
 # ---------- processus ----------
@@ -459,7 +472,7 @@ def scan():
         pm = manager(a)
         install = bool(pm) and not (Path(a["cwd"]) / "node_modules").exists()
         apps.append({**a, "needs": a.get("needs", []), "git": None if a.get("tunnel") else git_of(a["cwd"]), "share": share_of(a, states.get(share_unit(a["id"]), {}).get("ActiveState")),
-                     "exposed": [n for n in opened if ports[n]["public"]], "tunnel": (tunnel := tunnel_info(a, state)), "state": state, "ports": opened, "schemes": {n: "" if tunnel and not tunnel["web"] else scheme(n, ports) for n in opened}, "count": len(mine | ext), "group": group_of(a),
+                     "exposed": [n for n in opened if ports[n]["public"]], "tunnel": (tunnel := tunnel_info(a, state, ports)), "state": state, "ports": opened, "schemes": {n: "" if tunnel and not tunnel["web"] else scheme(n, ports) for n in opened}, "count": len(mine | ext), "group": group_of(a),
                      **mesures.of(mine | ext), "uptime": uptime(mine | ext, procs), "install": install, "manager": pm, "install_failed": inst == "failed",
                      "taken": state in ("stopped", "failed") and a["port"] in ports})
     others = []
@@ -559,6 +572,7 @@ def start(app):
     if not Path(app["cwd"]).is_dir():
         raise Erreur(f"Dossier introuvable : {app['cwd']}")
     if app.get("tunnel"):  # réécrite à chaque fois : le serveur a pu être retiré ou renommé
+        tunnel_port(app["tunnel"], app["port"], load()["apps"])
         app = {**app, "cmd": acces.commande_tunnel(app["tunnel"], app["port"], acces.serveurs(acces.lire_config()))}
         reasons.pop(app["id"], None)
     check_command(app)

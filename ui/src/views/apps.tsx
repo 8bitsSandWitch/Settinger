@@ -187,7 +187,7 @@ export function AppsView({ status, busy, act, refresh }: { status: Status; busy:
       )}
       <CategoryDialog naming={naming} onClose={() => setNaming(null)} />
       <AppForm app={form?.tunnel ? undefined : form} apps={status.apps} services={status.services} categories={order} onClose={() => setForm(undefined)} onSaved={refresh} />
-      <TunnelForm app={form?.tunnel ? form : undefined} hosts={form?.tunnel ? hosts : []} onClose={() => setForm(undefined)} onSaved={async () => refresh()} />
+      <TunnelForm app={form?.tunnel ? form : undefined} apps={status.apps} hosts={form?.tunnel ? hosts : []} onClose={() => setForm(undefined)} onSaved={async () => refresh()} />
     </div>
   );
 }
@@ -221,6 +221,7 @@ function Item({ card, app, gpus, busy, selected, act, select, edit, classify }: 
     <div className="min-w-0 flex-1">
       <button type="button" onClick={select} aria-current={selected || undefined} className="max-w-full text-left font-medium break-words after:absolute after:inset-0">{app.name}</button>
       <p className={cn("text-sm", STATES[app.state].text)}>{STATES[app.state].label}</p>
+      {on && app.tunnel?.reverse && <PortCopy port={app.tunnel.remote} where={`sur ${app.tunnel.alias}`} />}
       {on && mainPort(app) && app.tunnel && !app.tunnel.web && <PortCopy port={mainPort(app)} />}
       {on && mainPort(app) && <PortLink port={mainPort(app)} scheme={app.schemes[mainPort(app)]} open={() => openApp(app)} />}
       {on && <p className="text-sm text-muted-foreground tabular-nums">CPU {percent(app.cpu)}, {gpus.filter((g) => g.per_app).map((g) => `GPU ${g.short} ${percent(gpuOf(app, g))}, `)}{bytes(app.memory)}</p>}

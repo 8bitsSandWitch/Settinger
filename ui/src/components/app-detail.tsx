@@ -53,10 +53,10 @@ export function AppDetail({ app, needs, gpus, busy, act, open, edit, close }: {
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         {([
           ["Commande", <code className="font-mono text-[13px]">{app.cmd}</code>],
-          app.tunnel ? ["Mène à", `${app.tunnel.host}:${app.tunnel.remote}, vu depuis ${app.tunnel.alias}`] : ["Dossier", shortPath(app.cwd)],
+          app.tunnel?.reverse ? ["Mène à", `localhost:${app.tunnel.local} sur ce PC`] : app.tunnel ? ["Mène à", `${app.tunnel.host}:${app.tunnel.remote}, vu depuis ${app.tunnel.alias}`] : ["Dossier", shortPath(app.cwd)],
           app.git && ["Git", gitText(app.git)],
           needs && ["Démarre après", needs],
-          on && [app.ports.length > 1 ? "Adresses" : "Adresse", app.ports.length ? <span className="flex flex-wrap gap-x-4 gap-y-1">{app.ports.map((p) => app.tunnel && !app.tunnel.web ? <PortCopy key={p} port={p} /> : <PortLink key={p} port={p} scheme={app.schemes[p]} open={p === mainPort(app) ? () => open(app) : undefined} />)}</span> : "aucun port ouvert"],
+          on && app.tunnel?.reverse ? ["Adresse", <PortCopy port={app.tunnel.remote} where={`sur ${app.tunnel.alias}`} />] : on && [app.ports.length > 1 ? "Adresses" : "Adresse", app.ports.length ? <span className="flex flex-wrap gap-x-4 gap-y-1">{app.ports.map((p) => app.tunnel && !app.tunnel.web ? <PortCopy key={p} port={p} /> : <PortLink key={p} port={p} scheme={app.schemes[p]} open={p === mainPort(app) ? () => open(app) : undefined} />)}</span> : "aucun port ouvert"],
           shared && ["Partagée sur", <button type="button" className="text-left break-all text-gold underline-offset-4 hover:underline" onClick={() => setSharing(app.id)}>{shared.url}</button>],
           on && app.uptime != null && ["Depuis", duration(app.uptime)],
           on && ["Processeur", percent(app.cpu)],

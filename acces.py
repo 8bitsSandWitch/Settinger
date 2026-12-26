@@ -331,6 +331,7 @@ def tester(alias, hosts):
 def expliquer(said):
     """Message de ssh en mots simples, ou None s'il n'est pas connu."""
     for motif, text in (
+        ("remote port forwarding failed", "Le serveur a refusé d'ouvrir ce port : il est déjà occupé, ou l'administrateur interdit les tunnels inversés. Essaie un autre port."),
         ("(Address already in use|cannot listen to port)", "Le port de ce PC est déjà occupé. Choisis-en un autre."),
         ("REMOTE HOST IDENTIFICATION HAS CHANGED", "L'empreinte du serveur a changé. Vérifie auprès de son administrateur avant de te connecter."),
         ("Host key verification failed|No .* host key is known", "Serveur jamais vu. Ouvre un terminal une première fois pour vérifier son empreinte."),
@@ -347,7 +348,7 @@ SANS_PAGE = {22, 25, 1433, 1521, 3306, 3389, 5432, 5672, 5900, 6379, 9042, 11211
 
 
 def verifier_tunnel(d, hosts):
-    """(réglage du tunnel, port sur ce PC)"""
+    """(réglage du tunnel, port ouvert sur ce PC). Un tunnel inversé ouvre son port sur le serveur, donc aucun ici."""
     alias, target = str(d.get("alias") or ""), str(d.get("host") or "").strip() or "localhost"
     commande(alias, hosts)  # refuse un serveur absent de la liste
     if reel(alias, hosts).lower() in FORGES:
@@ -361,15 +362,18 @@ def verifier_tunnel(d, hosts):
             raise Refus(f"{label} doit être compris entre {low} et 65535.")
         return int(v)
 
+    if d.get("reverse"):
+        return {"alias": alias, "host": "localhost", "remote": port("remote", 1024, "Le port du serveur"), "reverse": True, "local": port("local", 1, "Le port de l'app")}, None
     remote = port("remote", 1, "Le port du serveur")
     return {"alias": alias, "host": target, "remote": remote}, port("local", 1024, "Le port de ce PC")
 
 
 def commande_tunnel(tunnel, local, hosts):
-    """Le tunnel n'écoute que sur ce PC, ne demande jamais rien et n'accepte pas un serveur inconnu."""
-    tunnel, local = verifier_tunnel({**tunnel, "local": local}, hosts)
+    """Le tunnel n'écoute que sur ce PC (inversé : que sur le serveur), ne demande jamais rien et n'accepte pas un serveur inconnu."""
+    tunnel, local = verifier_tunnel(tunnel if tunnel.get("reverse") else {**tunnel, "local": local}, hosts)
+    way = ["-R", f"127.0.0.1:{tunnel['remote']}:localhost:{tunnel['local']}"] if tunnel.get("reverse") else ["-L", f"127.0.0.1:{local}:{tunnel['host']}:{tunnel['remote']}"]
     cmd, _ = commande(tunnel["alias"], hosts, "-N", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ExitOnForwardFailure=yes",
-                      "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30", "-L", f"127.0.0.1:{local}:{tunnel['host']}:{tunnel['remote']}")
+                      "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30", *way)
     return "exec " + shlex.join(cmd)
 
 

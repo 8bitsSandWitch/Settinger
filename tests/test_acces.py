@@ -210,6 +210,16 @@ class Tunnels(Base):
             self.assertIn(o, c)
         self.assertIn(":base.interne:80 ", self.cmd(host="base.interne", remote="80"))
 
+    def test_inverse(self):
+        c = self.cmd(reverse=True, remote="8080", local="80", host="ignore.moi")
+        self.assertTrue(c.endswith("-R 127.0.0.1:8080:localhost:80 a"))
+        self.assertNotIn(" -L ", c)
+        self.assertIn("ExitOnForwardFailure=yes", c)
+        for bad in ({"remote": 80}, {"local": 0}, {"alias": "inconnu"}, {"alias": "github-client"}):
+            with self.subTest(bad), self.assertRaises(acces.Refus):
+                self.cmd(**{"reverse": True, "remote": 8080, "local": 3000, **bad})
+        self.assertIn("refusé d'ouvrir ce port", acces.expliquer("Error: remote port forwarding failed for listen port 8080"))
+
     def test_refus(self):
         for bad in ({"alias": "inconnu"}, {"alias": "github-client"}, {"host": "x; touch /tmp/a"}, {"host": "-x"}, {"host": "a:1"}, {"remote": 0},
                     {"remote": "5432 "}, {"local": 80}, {"local": 70000}, {"local": None}, {"local": "\u0665\u0664\u0663\u0663"}):

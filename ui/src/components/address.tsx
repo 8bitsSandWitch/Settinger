@@ -19,12 +19,12 @@ export function PortLink({ port, scheme, open, className }: { port: number; sche
 }
 
 /** Adresse d'une base de données : elle ne s'ouvre pas dans un navigateur, on la copie. */
-export function PortCopy({ port }: { port: number }) {
+export function PortCopy({ port, where }: { port: number; where?: string }) {
   const text = `localhost:${port}`;
   return (
     <button type="button" title="Copier l'adresse" className={style}
       onClick={() => navigator.clipboard.writeText(text).then(() => toast.success(`${text} copié`), () => toast.error("Copie refusée par le navigateur."))}>
-      {text}<Copy className="size-3.5" aria-hidden /><span className="sr-only">, copier</span>
+      {text}{where && ` ${where}`}<Copy className="size-3.5" aria-hidden /><span className="sr-only">, copier</span>
     </button>
   );
 }

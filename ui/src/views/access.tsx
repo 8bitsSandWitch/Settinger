@@ -295,7 +295,7 @@ function TunnelsTab({ d, apps, busy, act, reload }: { d: Access; apps: LocalApp[
   const tunnels = apps.filter((a) => a.tunnel), servers = d.hosts.filter((h) => !h.forge);
   return (
     <section>
-      <Head title="Tes tunnels" text="Ouvre la base ou le site interne d'un serveur sur ce PC, sans l'exposer sur Internet. Ils sont aussi dans la page Apps.">
+      <Head title="Tes tunnels" text="Ouvre ici la base ou le site interne d'un serveur, ou rends une app de ce PC visible du serveur. Ils sont aussi dans la page Apps.">
         <Button disabled={!servers.length} onClick={() => setForm(null)}><Plus />Ajouter un tunnel</Button>
       </Head>
       {tunnels.length ? (
@@ -307,8 +307,8 @@ function TunnelsTab({ d, apps, busy, act, reload }: { d: Access; apps: LocalApp[
                 <span aria-hidden className={cn("h-9 w-1.5 rounded-full", a.state === "running" ? "bg-primary" : a.state === "failed" ? "bg-destructive" : "bg-muted-foreground/30")} />
                 <div className="min-w-56 flex-1">
                   <p className="font-medium wrap-anywhere">{a.name}</p>
-                  <p className="text-sm wrap-anywhere text-muted-foreground"><span className={STATES[a.state].text}>{STATES[a.state].label}</span>. Le port {a.port} de ce PC mène à {t.host}:{t.remote}, vu depuis {t.alias}</p>
-                  {a.state === "running" && (t.web ? <PortLink port={a.port!} scheme={a.schemes[a.port!]} /> : <PortCopy port={a.port!} />)}
+                  <p className="text-sm wrap-anywhere text-muted-foreground"><span className={STATES[a.state].text}>{STATES[a.state].label}</span>. {t.reverse ? `Le port ${t.remote} de ${t.alias} mène à localhost:${t.local} sur ce PC` : `Le port ${a.port} de ce PC mène à ${t.host}:${t.remote}, vu depuis ${t.alias}`}</p>
+                  {a.state === "running" && (t.reverse ? <PortCopy port={t.remote} where={`sur ${t.alias}`} /> : t.web ? <PortLink port={a.port!} scheme={a.schemes[a.port!]} /> : <PortCopy port={a.port!} />)}
                   {t.why && <p className="text-sm text-gold">{t.why}</p>}
                 </div>
                 <div className="flex flex-wrap gap-1">
@@ -324,7 +324,7 @@ function TunnelsTab({ d, apps, busy, act, reload }: { d: Access; apps: LocalApp[
           })}
         </ul>
       ) : <Empty>{servers.length ? "Aucun tunnel. Ajoute-en un pour ouvrir une base distante dans ton outil habituel." : "Ajoute d'abord ton serveur dans l'onglet Serveurs."}</Empty>}
-      <TunnelForm app={form} hosts={servers} onClose={() => setForm(undefined)} onSaved={reload} />
+      <TunnelForm app={form} apps={apps} hosts={servers} onClose={() => setForm(undefined)} onSaved={reload} />
     </section>
   );
 }

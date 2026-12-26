@@ -120,6 +120,24 @@ class Tunnel(unittest.TestCase):
             self.assertIsNone(settinger.tunnel_info(self.APP, "running")["why"])
 
 
+class TunnelInverse(unittest.TestCase):
+    APP = {"id": "t", "cwd": str(Path.home()), "port": None, "tunnel": {"alias": "a", "host": "localhost", "remote": 3306, "reverse": True, "local": 3000}}
+
+    def test_info(self):
+        info = settinger.tunnel_info(self.APP, "running", {3000: {}})
+        self.assertEqual((info["web"], info["explore"], info["why"]), (False, False, None))
+        self.assertIn("port 3000", settinger.tunnel_info(self.APP, "running", {})["why"])
+        self.assertIsNone(settinger.tunnel_info(self.APP, "stopped", {})["why"])
+
+    def test_jamais_settinger(self):
+        t = self.APP["tunnel"]
+        settinger.tunnel_port(t, None, [{"port": 3000, "cwd": "/tmp"}])
+        with self.assertRaises(settinger.Erreur):
+            settinger.tunnel_port({**t, "local": settinger.PORT}, None, [])
+        with self.assertRaises(settinger.Erreur):
+            settinger.tunnel_port(t, None, [{"port": 3000, "cwd": str(settinger.ICI / "ui")}])
+
+
 class Services(unittest.TestCase):
     def test_port_seulement_s_il_est_ouvert(self):
         with mock.patch.object(settinger, "scheme", return_value="http"):

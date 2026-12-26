@@ -21,7 +21,7 @@
 - **Packages :** le poids des dépendances de chaque projet npm, pnpm, Yarn, Bun, Python et Flutter, package par package. En ajouter, en retirer, supprimer celles des projets oubliés et vider les caches.
 - **Docker :** les conteneurs, regroupés par projet Compose : démarrer, arrêter, relancer, lire le journal. Le poids des images et du cache, à supprimer quand rien ne les utilise.
 - **Fichiers .env :** les variables manquantes, vides ou en trop par rapport au modèle, sans jamais afficher une valeur. Aussi dans la fiche de chaque app. Alerte si un `.env` est suivi par git.
-- **Git et SSH :** l'identité qui signe chaque projet, avec une alerte si ce n'est pas la bonne. Créer une clé, copier sa partie publique, gérer les serveurs de `~/.ssh/config`, tester une connexion ou ouvrir un terminal. Des tunnels vers la base ou le site interne d'un serveur, à démarrer comme une app.
+- **Git et SSH :** l'identité qui signe chaque projet, avec une alerte si ce n'est pas la bonne. Créer une clé, copier sa partie publique, gérer les serveurs de `~/.ssh/config`, tester une connexion ou ouvrir un terminal. Des tunnels vers la base ou le site interne d'un serveur, ou dans l'autre sens pour qu'un serveur ouvre une app de ce PC, à démarrer comme une app.
 
 | | |
 |---|---|
