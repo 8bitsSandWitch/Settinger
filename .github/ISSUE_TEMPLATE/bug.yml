@@ -1,0 +1,22 @@
+name: Signaler un bug
+description: Quelque chose ne marche pas comme prévu
+labels: [bug]
+body:
+  - type: textarea
+    id: probleme
+    attributes:
+      label: Que s'est-il passé ?
+      description: Les étapes, ce que tu attendais et ce que tu as vu.
+    validations: { required: true }
+  - type: input
+    id: systeme
+    attributes:
+      label: Système
+      placeholder: Ubuntu 24.04, ou WSL2 sous Windows 11
+    validations: { required: true }
+  - type: textarea
+    id: journal
+    attributes:
+      label: Journal
+      description: "journalctl _SYSTEMD_USER_UNIT=settinger.service -n 50. Retire les informations privées avant de coller."
+      render: text

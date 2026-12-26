@@ -1,0 +1,73 @@
+import { Download, ExternalLink, Pencil, Play, RotateCw, Square, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { bytes, duration, gpuOf, isOn, percent, shortPath, usePoll, type Gpu, type LocalApp } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { Log } from "./log";
+import { Plate, STATES } from "./plate";
+
+export type Act = (app: LocalApp, action: "start" | "stop" | "restart" | "delete" | "install") => void;
+
+export function AppDetail({ app, gpus, busy, act, open, edit }: {
+  app: LocalApp; gpus: Gpu[]; busy: boolean; act: Act; open: (a: LocalApp) => void; edit: (a: LocalApp) => void;
+}) {
+  const { data, error } = usePoll<{ text: string }>(`/api/logs?id=${app.id}`, 2000);
+  const on = isOn(app);
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-4 p-5">
+      <div className="flex items-center gap-3 pr-8 xl:pr-0">
+        <Plate port={app.port ?? app.ports[0]} state={app.state} />
+        <div className="min-w-0">
+          <h2 className="text-lg leading-tight font-bold break-words">{app.name}</h2>
+          <p className={cn("text-sm", STATES[app.state].text)}>{STATES[app.state].label}</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {app.state === "installing" ? (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => act(app, "stop")}><Square />Annuler l'installation</Button>
+        ) : on ? (
+          <>
+            {app.ports.length > 0 && <Button size="sm" onClick={() => open(app)}><ExternalLink />Ouvrir</Button>}
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => act(app, "restart")}><RotateCw />Relancer</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => act(app, "stop")}><Square />Arrêter</Button>
+          </>
+        ) : (
+          <>
+            {app.install && <Button size="sm" disabled={busy} onClick={() => act(app, "install")}><Download />Installer les dépendances</Button>}
+            <Button size="sm" variant={app.install ? "outline" : "default"} disabled={busy} onClick={() => act(app, "start")}><Play />Démarrer</Button>
+          </>
+        )}
+        <Button size="icon-sm" variant="ghost" aria-label="Modifier" title="Modifier" onClick={() => edit(app)}><Pencil /></Button>
+        {!on && app.state !== "installing" && <Button size="sm" variant="ghost" disabled={busy} onClick={() => act(app, "delete")}><Trash2 />Retirer</Button>}
+      </div>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+        {([
+          ["Commande", <code className="font-mono text-[13px]">{app.cmd}</code>],
+          ["Dossier", shortPath(app.cwd)],
+          on && ["Ports", app.ports.join(", ") || "aucun"],
+          on && app.uptime != null && ["Depuis", duration(app.uptime)],
+          on && ["Processeur", percent(app.cpu)],
+          ...gpus.map((g) => on && [`GPU ${g.short}`, g.per_app ? percent(gpuOf(app, g)) : g.note ?? "Non détaillé par app"]),
+          on && ["Mémoire", `${bytes(app.memory)}, ${app.count} processus`],
+        ].filter(Boolean) as [string, React.ReactNode][]).map(([k, v]) => (
+          <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>
+        ))}
+      </dl>
+      <Hints app={app} />
+      <div className="flex min-h-48 flex-1 flex-col gap-2">
+        <h3 className="text-sm font-medium">Journal</h3>
+        <Log className="min-h-0 flex-1" text={error ?? (data ? data.text || (app.state === "external"
+          ? "Cette app a été lancée depuis un terminal : son journal s'y trouve. Relance-la ici pour le lire dans Settinger."
+          : "Rien pour le moment. Le journal se remplit au démarrage.") : "Lecture…")} />
+      </div>
+    </div>
+  );
+}
+
+export function Hints({ app }: { app: LocalApp }) {
+  const hints = [
+    app.taken && `Le port ${app.port} est occupé par un autre programme.`,
+    app.install_failed && "L'installation des dépendances a échoué. Le journal dit pourquoi.",
+    app.install && !app.install_failed && !isOn(app) && app.state !== "installing" && "Dépendances à installer : pas de dossier node_modules.",
+  ].filter(Boolean);
+  return hints.length ? <div className="text-sm text-gold">{hints.map((h) => <p key={h as string}>{h}</p>)}</div> : null;
+}

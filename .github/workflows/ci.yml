@@ -1,0 +1,25 @@
+name: Tests
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  serveur:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -B -m unittest discover tests -v
+      - run: shellcheck -S warning install.sh
+  interface:
+    runs-on: ubuntu-24.04
+    defaults:
+      run: { working-directory: ui }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 12 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build

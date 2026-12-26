@@ -1,0 +1,27 @@
+# Sécurité
+
+Settinger exécute des commandes avec les droits de la personne qui l'utilise. C'est un outil **local, pour un seul utilisateur**, sans compte ni mot de passe.
+
+## Signaler une faille
+
+Ne pas ouvrir d'issue publique. Utiliser le signalement privé de GitHub : onglet **Security**, puis **Report a vulnerability**. Indiquer la version (commit), les étapes et l'effet possible.
+
+*Please report vulnerabilities privately through the Security tab, not in a public issue.*
+
+Projet personnel : les réponses se font selon disponibilité. Seule la dernière version de `main` est corrigée.
+
+## Protections en place
+
+- Écoute sur `127.0.0.1` uniquement.
+- En-tête `Host` contrôlé, contre le « DNS rebinding ».
+- Actions acceptées seulement avec un en-tête spécial et une origine locale, pour qu'un autre site ouvert dans le navigateur ne puisse rien déclencher.
+- Politique de contenu stricte (CSP), affichage dans une autre page interdit.
+- Services système limités à la liste des réglages. Les droits administrateur sont demandés par le système, jamais par Settinger.
+- Aucune donnée envoyée à l'extérieur, aucune mesure d'audience. Seule l'installation de packages, à la demande, télécharge depuis Internet.
+
+## Limites connues
+
+- Tout programme qui tourne déjà sur le PC peut appeler Settinger, y compris depuis un autre compte de la même machine : **ne pas l'installer sur un serveur ou un PC partagé.**
+- Ne jamais l'exposer par un tunnel, un proxy ou une redirection de port.
+- Les commandes des apps sont exécutées telles quelles : n'ajouter que des projets de confiance.
+- Installer des dépendances (`npm install`, `uv`) peut exécuter du code tiers.

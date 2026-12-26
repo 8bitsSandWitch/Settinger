@@ -1,0 +1,164 @@
+import { Download, ExternalLink, MoreHorizontal, Pencil, Play, Plus, RotateCw, Search, Square, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AppDetail, Hints, type Act } from "@/components/app-detail";
+import { AppForm } from "@/components/app-form";
+import { Plate, STATES } from "@/components/plate";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { api, bytes, gpuOf, isOn, percent, type Gpu, type LocalApp, type Status } from "@/lib/api";
+import { useMedia } from "@/lib/use-media";
+import { cn } from "@/lib/utils";
+
+const FILTERS = [["all", "Toutes"], ["on", "En marche"], ["off", "Arrêtées"]] as const;
+
+async function openApp(a: LocalApp) {
+  const w = window.open("", "_blank");
+  let url = `http://localhost:${a.port ?? a.ports[0]}`;
+  try { url = (await api<{ url: string | null }>(`/api/logs?id=${a.id}`)).url ?? url; } catch { /* adresse simple */ }
+  if (w) { w.opener = null; w.location.href = url; }
+}
+
+export function AppsView({ status, busy, act, refresh }: { status: Status; busy: Set<string>; act: Act; refresh: () => void }) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [form, setForm] = useState<LocalApp | null | undefined>(undefined);
+  const wide = useMedia("(min-width: 1280px)");
+  const search = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "/" && !(e.target as HTMLElement).closest("input,textarea,[role=dialog]")) { e.preventDefault(); search.current?.focus(); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  const running = status.apps.filter(isOn);
+  const groups = useMemo(() => {
+    const q = query.trim().toLowerCase(), m = new Map<string, LocalApp[]>();
+    for (const a of status.apps) {
+      if (filter !== "all" && isOn(a) !== (filter === "on")) continue;
+      if (q && !`${a.name} ${a.group} ${a.cmd} ${a.port ?? ""}`.toLowerCase().includes(q)) continue;
+      m.set(a.group, [...(m.get(a.group) ?? []), a]);
+    }
+    return [...m];
+  }, [status.apps, query, filter]);
+  const current = status.apps.find((a) => a.id === selected) ?? (wide ? running[0] ?? status.apps[0] : undefined);
+  const detail = current && <AppDetail key={current.id} app={current} gpus={status.machine.gpus} busy={busy.has(current.id)} act={act} open={openApp} edit={setForm} />;
+
+  return (
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
+      <div className="min-w-0">
+        <section aria-label="En marche" className="scene mb-6 rounded-2xl p-6 text-white">
+          <h1 className="font-display text-3xl font-bold lining-nums">
+            {running.length ? `${running.length} ${running.length > 1 ? "apps en marche" : "app en marche"}` : "Rien ne tourne"}
+          </h1>
+          <p className="mt-1 text-white/80">
+            {running.length
+              ? `Elles utilisent ${bytes(running.reduce((s, a) => s + a.memory, 0))} de mémoire et ${percent(running.reduce((s, a) => s + (a.cpu ?? 0), 0))} du processeur. Choisis un port pour ouvrir l'app.`
+              : "Démarre une app dans la liste : son port s'allume ici."}
+          </p>
+          {running.length > 0 && (
+            <ul className="mt-5 flex flex-wrap gap-3">
+              {running.map((a) => (
+                <li key={a.id}>
+                  <button type="button" disabled={!a.ports.length} onClick={() => openApp(a)}
+                    className="flex items-center gap-3 rounded-lg bg-black/25 p-1.5 pr-4 text-left transition-colors hover:bg-black/45 disabled:opacity-70">
+                    <span className={cn("flex h-12 min-w-20 items-center justify-center rounded-md px-3 text-2xl font-bold tabular-nums", a.state === "starting" ? "border border-dashed border-[#e2bc4a] text-[#e2bc4a]" : "bg-primary text-primary-foreground")}>{a.port ?? a.ports[0] ?? "–"}</span>
+                    <span className="font-medium">{a.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <div className="relative min-w-48 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input ref={search} type="search" aria-label="Chercher une app" placeholder="Nom ou port" className="pl-9" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </div>
+          <div role="group" aria-label="Filtrer" className="flex rounded-lg bg-muted p-1 text-sm">
+            {FILTERS.map(([id, label]) => (
+              <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}
+                className={cn("rounded-md px-3 py-1", filter === id ? "bg-card font-medium shadow-sm" : "text-muted-foreground hover:text-foreground")}>{label}</button>
+            ))}
+          </div>
+          <Button onClick={() => setForm(null)}><Plus />Ajouter une app</Button>
+        </div>
+
+        {groups.length === 0 && (
+          <p className="rounded-xl border border-dashed p-8 text-center text-muted-foreground">
+            {status.apps.length ? "Aucune app ne correspond à cette recherche." : "Ajoute un dossier et la commande qui le démarre."}
+          </p>
+        )}
+        {groups.map(([group, apps]) => (
+          <section key={group} className="mb-6">
+            <h2 className="mb-2 px-1 font-medium">{group}</h2>
+            <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+              {apps.map((a) => (
+                <Row key={a.id} app={a} gpus={status.machine.gpus} busy={busy.has(a.id)} selected={wide && current?.id === a.id} act={act}
+                  select={() => setSelected(a.id)} edit={() => setForm(a)} />
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+
+      {wide ? (
+        <aside aria-label="Détail de l'app" className="sticky top-6 h-[calc(100dvh-48px)] overflow-auto rounded-2xl border bg-card">{detail}</aside>
+      ) : (
+        <Sheet open={!!selected && !!current} onOpenChange={(o) => !o && setSelected(null)}>
+          <SheetContent className="w-full gap-0 overflow-auto bg-card sm:max-w-lg">
+            <SheetTitle className="sr-only">{current?.name}</SheetTitle>
+            <SheetDescription className="sr-only">État, réglages et journal</SheetDescription>
+            {detail}
+          </SheetContent>
+        </Sheet>
+      )}
+      <AppForm app={form} onClose={() => setForm(undefined)} onSaved={refresh} />
+    </div>
+  );
+}
+
+function Row({ app, gpus, busy, selected, act, select, edit }: {
+  app: LocalApp; gpus: Gpu[]; busy: boolean; selected: boolean; act: Act; select: () => void; edit: () => void;
+}) {
+  const on = isOn(app), installing = app.state === "installing";
+  return (
+    <li className={cn("relative flex items-center gap-4 p-3 transition-colors hover:bg-muted/60", selected && "bg-plum/40 hover:bg-plum/40 dark:bg-plum/50 dark:hover:bg-plum/50")}>
+      <Plate port={app.port ?? app.ports[0]} state={app.state} />
+      <div className="min-w-0 flex-1">
+        <button type="button" onClick={select} aria-current={selected || undefined} className="text-left font-medium after:absolute after:inset-0">{app.name}</button>
+        <p className={cn("text-sm", STATES[app.state].text)}>
+          {STATES[app.state].label}
+        </p>
+        {on && <p className="text-sm text-muted-foreground tabular-nums">CPU {percent(app.cpu)}, {gpus.filter((g) => g.per_app).map((g) => `GPU ${g.short} ${percent(gpuOf(app, g))}, `)}{bytes(app.memory)}</p>}
+        <Hints app={app} />
+      </div>
+      <div className="relative z-10 flex items-center gap-1">
+        {installing
+          ? <Button size="sm" variant="outline" disabled={busy} onClick={() => act(app, "stop")} aria-label={`Annuler l'installation de ${app.name}`}><Square /><span className="max-sm:hidden">Annuler</span></Button>
+          : app.install && !on
+          ? <Button size="sm" variant="outline" disabled={busy} onClick={() => { select(); act(app, "install"); }} aria-label={`Installer les dépendances de ${app.name}`}><Download className="text-gold" /><span className="max-sm:hidden">Installer les dépendances</span></Button>
+          : on
+          ? <Button size="sm" variant="outline" disabled={busy} onClick={() => act(app, "stop")} aria-label={`Arrêter ${app.name}`}><Square /><span className="max-sm:hidden">Arrêter</span></Button>
+          : <Button size="sm" variant="outline" disabled={busy} onClick={() => act(app, "start")} aria-label={`Démarrer ${app.name}`}><Play className="text-gold" /><span className="max-sm:hidden">Démarrer</span></Button>}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button size="icon-sm" variant="ghost" aria-label={`Autres actions pour ${app.name}`}><MoreHorizontal /></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {on && app.ports.length > 0 && <DropdownMenuItem onSelect={() => openApp(app)}><ExternalLink />Ouvrir</DropdownMenuItem>}
+            {on && <DropdownMenuItem disabled={busy} onSelect={() => act(app, "restart")}><RotateCw />Relancer</DropdownMenuItem>}
+            <DropdownMenuItem onSelect={edit}><Pencil />Modifier</DropdownMenuItem>
+            {!on && !installing && app.install && <DropdownMenuItem disabled={busy} onSelect={() => act(app, "start")}><Play />Démarrer quand même</DropdownMenuItem>}
+            {!on && !installing && app.manager && !app.install && <DropdownMenuItem disabled={busy} onSelect={() => { select(); act(app, "install"); }}><Download />Réinstaller les dépendances</DropdownMenuItem>}
+            {!on && !installing && <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" onSelect={() => act(app, "delete")}><Trash2 />Retirer de la liste</DropdownMenuItem></>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </li>
+  );
+}

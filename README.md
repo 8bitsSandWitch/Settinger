@@ -1,0 +1,102 @@
+# Settinger
+
+[![Tests](https://github.com/8bitsSandWitch/Settinger/actions/workflows/ci.yml/badge.svg)](https://github.com/8bitsSandWitch/Settinger/actions/workflows/ci.yml)
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-e2bc4a)](LICENSE)
+
+**Tous ses projets de dev sur une seule page locale :** les démarrer, les arrêter, lire leur journal et voir ce qu'ils consomment.
+
+*Settinger is a local dashboard for Linux and WSL2 to start, stop and monitor your dev projects, services, ports, CPU, memory and GPUs. The interface is in French.*
+
+![Liste des apps, avec le journal en direct de l'app choisie](docs/images/apps.png)
+
+## Ce qu'on peut faire
+
+- **Apps :** démarrer, relancer, arrêter, lire le journal, installer les dépendances.
+- **Services et ports :** MySQL, PostgreSQL, Docker… et ce qui occupe chaque port.
+- **Ressources :** processeur, mémoire et chaque GPU, au total et par programme.
+- **Packages :** installer et désinstaller par groupes les packages Python d'un projet `uv`.
+
+![Consommation de la machine et de chaque programme](docs/images/ressources.png)
+
+*Captures faites avec des projets de démonstration.*
+
+## Comment c'est fait
+
+| Partie | Choix |
+|---|---|
+| Serveur | Python, bibliothèque standard uniquement : rien à installer |
+| Apps | Une unité systemd utilisateur par app : arrêt propre de tous ses processus, et elle survit à un redémarrage de Settinger |
+| Mesures | `/proc` et `fdinfo`, sans droits administrateur, en pause quand la page est fermée |
+| Interface | React, TypeScript, Tailwind CSS et shadcn/ui |
+
+## Installer
+
+Sous Ubuntu 24.04 (Python 3.11 ou plus, systemd) :
+
+    git clone https://github.com/8bitsSandWitch/Settinger.git
+    cd Settinger
+    ./install.sh
+
+Puis ouvrir http://localhost:7070.
+
+Sous Windows, Settinger tourne dans WSL2 : suivre [docs/WINDOWS.md](docs/WINDOWS.md).
+
+Node.js n'est pas nécessaire : l'interface compilée est dans `dist/`.
+
+## Utiliser
+
+    systemctl --user start settinger      # démarrer (ou menu des applications : Settinger)
+    systemctl --user stop settinger       # arrêter Settinger (les apps lancées continuent)
+    systemctl --user restart settinger    # après une modification d'un fichier .py
+    systemctl --user enable settinger     # démarrer à l'ouverture de session
+
+## Réglages
+
+`~/.config/settinger/config.json` est propre à chaque PC et n'est pas dans le dépôt. Il est créé au premier ajout d'app. Pour le remplir à la main :
+
+    {
+      "packages_project": "~/Documents/GitHub/mes-tp",
+      "services": ["mysql", "postgresql", "redis-server", "docker"],
+      "apps": []
+    }
+
+- `packages_project` : dossier contenant un `pyproject.toml` géré par `uv` (facultatif).
+- `services` : services système affichés. Seuls ceux-là peuvent être pilotés.
+- `apps` : à remplir depuis la page, avec « Ajouter une app ».
+
+Les projets placés dans `~/Documents/GitHub/<projet>` sont regroupés par projet.
+
+Pour désinstaller :
+
+    systemctl --user disable --now settinger
+    rm -f ~/.config/systemd/user/settinger.service ~/.local/share/applications/settinger.desktop
+    rm -f ~/.local/share/icons/hicolor/scalable/apps/settinger.svg
+    rm -r ~/.config/settinger    # efface aussi la liste des apps
+
+## Sécurité
+
+Settinger exécute des commandes : il est prévu pour un PC personnel, n'écoute que sur 127.0.0.1 et ne doit jamais être exposé sur le réseau. Protections, limites et signalement d'une faille : [SECURITY.md](SECURITY.md).
+
+## État du projet
+
+Utilisé sous Ubuntu 24.04. Pas encore testé en conditions réelles : Windows avec WSL2, cartes AMD, cartes NVIDIA avec pilote actif, boutons des services système.
+
+## Modifier
+
+- `settinger.py` : serveur, bibliothèque standard de Python uniquement.
+- `mesures.py` : processeur, GPU et mémoire par processus (en pause quand aucune page n'est ouverte). GPU Intel et AMD par `/proc`, NVIDIA par `nvidia-smi`.
+- `ui/` : interface React, Tailwind et shadcn/ui. Couleurs dans `ui/src/index.css`.
+- `dist/` : interface compilée. À recompiler et à enregistrer dans git avec chaque changement de `ui/`.
+
+Pour l'interface :
+
+    cd ui
+    pnpm install
+    pnpm dev      # aperçu en direct, Settinger doit tourner
+    pnpm build    # met à jour dist/, puis recharger la page
+
+Tests : `python3 -B -m unittest discover tests`. Voir aussi [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence
+
+[MIT](LICENSE). Bibliothèques et polices incluses dans `dist/` : [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
