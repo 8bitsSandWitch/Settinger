@@ -5,6 +5,7 @@ import { PortCopy, PortLink } from "@/components/address";
 import type { Act } from "@/components/app-detail";
 import { useConfirm } from "@/components/confirm";
 import { Choice, Field, FormDialog } from "@/components/form-dialog";
+import { Explore } from "@/components/explore";
 import { STATES } from "@/components/plate";
 import { TunnelForm } from "@/components/tunnel-form";
 import { Button } from "@/components/ui/button";
@@ -311,6 +312,7 @@ function TunnelsTab({ d, apps, busy, act, reload }: { d: Access; apps: LocalApp[
                   {t.why && <p className="text-sm text-gold">{t.why}</p>}
                 </div>
                 <div className="flex flex-wrap gap-1">
+                  {a.state === "running" && t.explore && <Explore name={a.name} target={{ id: a.id }} />}
                   {on ? <Button size="sm" variant="outline" disabled={off} aria-label={`Arrêter ${a.name}`} onClick={() => act(a, "stop")}><Square />Arrêter</Button> : <>
                     <Button size="icon-sm" variant="ghost" aria-label={`Modifier ${a.name}`} title="Modifier" onClick={() => setForm(a)}><Pencil /></Button>
                     <Button size="icon-sm" variant="ghost" disabled={off} aria-label={`Retirer ${a.name}`} title="Retirer" onClick={() => act(a, "delete")}><Trash2 /></Button>

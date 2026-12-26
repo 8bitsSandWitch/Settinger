@@ -31,6 +31,11 @@
 
 *Captures faites avec des projets de démonstration.*
 
+## Explorer une base, partager une app
+
+- **Explorer** (Services et Tunnels) ouvre les tables d'une base MySQL ou PostgreSQL avec [Adminer](https://www.adminer.org), téléchargé au premier usage. Il faut `php-cli`, avec `php-mysql` ou `php-pgsql`.
+- **Partager** (fiche d'une app en marche) rend une app web accessible aux appareils du même réseau ou de Tailscale, sans changer sa configuration : code d'accès, QR code et arrêt automatique. Une page qui appelle son API sur `localhost` ne trouvera pas ses données depuis un autre appareil.
+
 ## Comment c'est fait
 
 | Partie | Choix |

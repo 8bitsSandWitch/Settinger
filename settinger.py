@@ -3,12 +3,13 @@
 
 Bibliothèque standard uniquement. N'écoute que sur 127.0.0.1.
 """
-import json, os, re, shutil, signal, socket, ssl, subprocess, threading, time, tomllib, uuid
+import ipaddress, json, os, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time, tomllib, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import acces
+import bases
 import conteneurs
 import projets
 import variables
@@ -205,7 +206,7 @@ def tunnel_info(app, state):
         reasons.pop(app["id"], None)
     elif app["id"] not in reasons:
         reasons[app["id"]] = acces.expliquer(logs(app["id"])["text"].rpartition("\nStarted ")[2]) or "La connexion a échoué. Le journal dit pourquoi."
-    return {**app["tunnel"], "web": app["tunnel"]["remote"] not in acces.SANS_PAGE, "why": reasons.get(app["id"])}
+    return {**app["tunnel"], "web": app["tunnel"]["remote"] not in acces.SANS_PAGE, "explore": app["tunnel"]["remote"] in bases.BASES, "why": reasons.get(app["id"])}
 
 
 # ---------- processus ----------
@@ -435,7 +436,7 @@ def service_port(name, ports):
 def scan():
     """État complet, et les processus de chaque app."""
     cfg, procs, ports = load(), processes(), listeners()
-    states = units([f(a["id"]) for a in cfg["apps"] for f in (unit, install_unit)])
+    states = units([f(a["id"]) for a in cfg["apps"] for f in (unit, install_unit, share_unit)])
     owned, apps, pids = {}, [], {}
     for a in cfg["apps"]:
         u = unit(a["id"])
@@ -457,17 +458,18 @@ def scan():
             state = "failed" if s == "failed" else "stopped"
         pm = manager(a)
         install = bool(pm) and not (Path(a["cwd"]) / "node_modules").exists()
-        apps.append({**a, "needs": a.get("needs", []), "git": None if a.get("tunnel") else git_of(a["cwd"]), "tunnel": (tunnel := tunnel_info(a, state)), "state": state, "ports": opened, "schemes": {n: "" if tunnel and not tunnel["web"] else scheme(n, ports) for n in opened}, "count": len(mine | ext), "group": group_of(a),
+        apps.append({**a, "needs": a.get("needs", []), "git": None if a.get("tunnel") else git_of(a["cwd"]), "share": share_of(a, states.get(share_unit(a["id"]), {}).get("ActiveState")),
+                     "exposed": [n for n in opened if ports[n]["public"]], "tunnel": (tunnel := tunnel_info(a, state)), "state": state, "ports": opened, "schemes": {n: "" if tunnel and not tunnel["web"] else scheme(n, ports) for n in opened}, "count": len(mine | ext), "group": group_of(a),
                      **mesures.of(mine | ext), "uptime": uptime(mine | ext, procs), "install": install, "manager": pm, "install_failed": inst == "failed",
                      "taken": state in ("stopped", "failed") and a["port"] in ports})
     others = []
     for n, e in sorted(ports.items()):
         mine = sorted(e["pids"] & procs.keys())
-        if n not in owned and n != PORT and mine:
+        if n not in owned and n != PORT and mine and not any(f"{PREFIX}{x}" in procs[mine[0]]["cgroup"] for x in ("partage-", "bases")):
             p = procs[mine[0]]
             others.append({"port": n, "cmd": " ".join(p["argv"])[:300], "cwd": p["cwd"], "public": e["public"], "scheme": scheme(n, ports)})
     names = cfg.get("services", [])
-    services = [{"name": n, "active": s.get("ActiveState") == "active", "desc": s.get("Description", ""), **service_port(n, ports)}
+    services = [{"name": n, "active": s.get("ActiveState") == "active", "desc": s.get("Description", ""), **(where := service_port(n, ports)), "explore": where["port"] in bases.BASES}
                 for n, s in units([f"{x}.service" for x in names], user=False).items() if s.get("LoadState") == "loaded"]
     return {"apps": apps, "categories": cfg.get("categories", []), "others": others, "services": services, "machine": machine(),
             "series": {k: series[k] for k in ("id", "running", "title", "step", "errors")}}, pids
@@ -1183,6 +1185,124 @@ def access_action(d):
         raise Erreur("Action inconnue.")
 
 
+# ---------- explorer une base, partager une app ----------
+def explore(d):
+    st = snapshot()[0]
+    if d.get("service"):
+        s = next((s for s in st["services"] if s["name"] == d["service"] and s["explore"]), None)
+        if s:
+            return {"url": bases.ouvrir(s["port"], s["port"], f"{PREFIX}bases", MARQUES)}
+    else:
+        a = next((a for a in st["apps"] if a["id"] == d.get("id") and a["tunnel"] and a["tunnel"]["explore"]), None)
+        if a and a["state"] == "running":
+            return {"url": bases.ouvrir(a["tunnel"]["remote"], a["port"], f"{PREFIX}bases", MARQUES)}
+    raise Erreur("Cette base n'est pas en marche.")
+
+
+PORTS_PARTAGE = range(7100, 7200)  # plage fixe : une seule règle de pare-feu suffit
+
+
+def share_unit(app_id):
+    return f"{PREFIX}partage-{app_id}.service"
+
+
+def share_file(app_id):
+    return MARQUES / f"{PREFIX}partage-{app_id}.json"
+
+
+def share_of(app, active):
+    """Partage en cours, sans son code."""
+    if active not in ("active", "failed"):
+        return None
+    if active == "failed":
+        return {"locked": True}
+    try:
+        r = json.loads(share_file(app["id"]).read_text())
+    except (OSError, ValueError):
+        return None
+    return {"locked": False, "url": f"http://{r['ip']}:{r['port']}", "until": r["fin"]}
+
+
+def networks():
+    """Adresses de ce PC visibles par d'autres appareils, hors réseaux de Docker et de machines virtuelles."""
+    out = []
+    for i in json.loads(run("ip", "-j", "-4", "addr").stdout or "[]"):
+        name = i.get("ifname", "")
+        if i.get("operstate") == "DOWN" or re.match(r"lo$|docker|br-|veth|virbr|lxc|lxd", name):
+            continue
+        for a in i.get("addr_info", []):
+            if a.get("scope") == "global":
+                tail = name.startswith("tailscale")
+                net = str(ipaddress.ip_interface(f"{a['local']}/{a['prefixlen']}").network)
+                out.append({"ip": a["local"], "tailscale": tail, "rule": f"in on {name}" if tail else f"from {net}"})
+    return out
+
+
+def share_info(q):
+    app = get_app(q.get("id", [""])[0])
+    state = units([share_unit(app["id"])])[share_unit(app["id"])].get("ActiveState")
+    out = {"networks": networks(), "share": share_of(app, state), "code": None, "link": None, "firewall": None}
+    if state == "active" and out["share"]:
+        r = json.loads(share_file(app["id"]).read_text())
+        out.update(code=r["code"], link=f"{out['share']['url']}/__settinger__/ouvrir?cle={r['cle']}")
+    try:
+        out["firewall"] = bool(re.search(r"^ENABLED=yes", Path("/etc/ufw/ufw.conf").read_text(), re.M))
+    except OSError:
+        pass
+    return out
+
+
+def stop_share(app_id):
+    run("systemctl", "--user", "stop", share_unit(app_id))
+    run("systemctl", "--user", "reset-failed", share_unit(app_id))
+    share_file(app_id).unlink(missing_ok=True)
+
+
+def share_action(d):
+    app = get_app(d.get("id"))
+    if d.get("action") == "stop":
+        return stop_share(app["id"])
+    if d.get("action") != "start":
+        raise Erreur("Action inconnue.")
+    if app.get("tunnel"):
+        raise Erreur("Un tunnel ne se partage pas : il mène à un serveur privé.")
+    if Path(app["cwd"]).expanduser().resolve().is_relative_to(ICI):
+        raise Erreur("Settinger ne se partage pas : elle peut lancer des commandes sur ce PC.")
+    now = next(a for a in snapshot()[0]["apps"] if a["id"] == app["id"])
+    if now["state"] == "external":
+        raise Erreur("Cette app a été lancée depuis un terminal. Relance-la ici pour la partager.")
+    port = app["port"] if app["port"] in now["ports"] else next(iter(now["ports"]), None)
+    if now["state"] != "running" or not port:
+        raise Erreur("Démarre l'app avant de la partager.")
+    kind = probe(port)
+    if not kind:
+        raise Erreur("L'app ne répond pas sur localhost.")
+    if d.get("ip") not in [n["ip"] for n in networks()]:
+        raise Erreur("Cette adresse n'existe plus sur ce PC. Choisis-en une autre.")
+    if d.get("hours") not in (1, 4, 8):
+        raise Erreur("Durée invalide.")
+    stop_share(app["id"])
+    used = listeners()
+    public = next((p for p in PORTS_PARTAGE if p not in used), None)
+    if not public:
+        raise Erreur("Aucun port libre pour le partage.")
+    end = d["hours"] * 3600
+    bases.ecrire(share_file(app["id"]), {"ip": d["ip"], "port": public, "cible": port, "schema": kind, "code": f"{secrets.randbelow(10**6):06}",
+                                         "cle": secrets.token_urlsafe(32), "session": secrets.token_urlsafe(32), "fin": time.time() + end})
+    # BindsTo : si l'app s'arrête, le partage aussi. Un autre programme pourrait reprendre son port.
+    r = run("systemd-run", "--user", f"--unit={share_unit(app['id'])}", f"--description=Settinger : partage de {app['name']}", "-p", f"BindsTo={unit(app['id'])}",
+            "-p", f"After={unit(app['id'])}", "-p", f"RuntimeMaxSec={end + 60}", "--", sys.executable, "-B", str(ICI / "partage.py"), str(share_file(app["id"])))
+    for _ in range(40):
+        if r.returncode or bases.repond(d["ip"], public):
+            break
+        time.sleep(0.1)
+    else:
+        r.returncode = 1
+    if r.returncode:
+        stop_share(app["id"])
+        raise Erreur(r.stderr.strip() or "Le partage n'a pas démarré.")
+
+
 # ---------- Docker et .env ----------
 def docker_status(q):
     if why := conteneurs.absence():
@@ -1220,12 +1340,12 @@ def env_compare(q):
 
 # ---------- HTTP ----------
 GET = {"/api/status": lambda q: status(), "/api/resources": lambda q: resources(), "/api/packages": lambda q: packages(q.get("path", [None])[0]),
-       "/api/disk": disk_status, "/api/project": project_detail, "/api/detect": detect, "/api/access": access, "/api/env": env_status, "/api/env/compare": env_compare,
+       "/api/disk": disk_status, "/api/project": project_detail, "/api/detect": detect, "/api/access": access, "/api/env": env_status, "/api/share": share_info, "/api/env/compare": env_compare,
        "/api/docker": docker_status, "/api/docker/usage": docker_usage, "/api/docker/logs": lambda q: {"text": conteneurs.journal(q.get("id", [""])[0])},
        "/api/logs": lambda q: logs(q.get("id", [""])[0])}
 POST = {"/api/app": app_action, "/api/app/save": save_app, "/api/category": category_action, "/api/port/stop": stop_port,
         "/api/service": service_action, "/api/packages": package_job, "/api/disk": disk_action, "/api/project": project_action,
-        "/api/series/cancel": cancel_series, "/api/access": access_action, "/api/docker": conteneurs.agir}
+        "/api/series/cancel": cancel_series, "/api/access": access_action, "/api/docker": conteneurs.agir, "/api/explore": explore, "/api/share": share_action}
 
 
 class Handler(BaseHTTPRequestHandler):

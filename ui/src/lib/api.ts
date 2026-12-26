@@ -7,11 +7,18 @@ export type Scheme = "http" | "https" | "";
 export type LocalApp = {
   id: string; name: string; cwd: string; cmd: string; port: number | null; state: AppState; ports: number[]; schemes: Record<number, Scheme>;
   /** `web` : s'ouvre dans un navigateur. `why` : raison du dernier échec. */
-  tunnel: { alias: string; host: string; remote: number; web: boolean; why: string | null } | null;
+  tunnel: { alias: string; host: string; remote: number; web: boolean; explore: boolean; why: string | null } | null;
+  /** `exposed` : ports que l'app ouvre elle-même à tout le réseau, sans code. */
+  share: Share | null; exposed: number[];
   count: number; group: string; category: string | null; needs: string[]; git: Git | null; memory: number; cpu: number | null; gpu: Record<string, number>; uptime: number | null; install: boolean; manager: string | null; install_failed: boolean; taken: boolean;
 };
+export type Share = { locked: true } | { locked: false; url: string; until: number };
+export type ShareInfo = {
+  networks: { ip: string; tailscale: boolean; rule: string }[]; share: Share | null;
+  code: string | null; link: string | null; firewall: boolean | null;
+};
 export type OtherPort = { port: number; cmd: string; cwd: string; public: boolean; scheme: Scheme };
-export type Service = { name: string; active: boolean; desc: string; port: number | null; web: boolean; scheme: Scheme };
+export type Service = { name: string; active: boolean; desc: string; port: number | null; web: boolean; explore: boolean; scheme: Scheme };
 /** `usage` est null quand la carte n'est pas mesurable : `note` dit pourquoi. `per_app` : usage connu par programme. */
 export type Gpu = { id: string; name: string; short: string; measured: boolean; per_app: boolean; usage: number | null; note: string | null };
 export type Machine = { mem_total: number; mem_free: number; disk_total: number; disk_free: number; cpu: number | null; gpus: Gpu[]; cores: number };

@@ -1,5 +1,6 @@
 import { Globe, Play, RotateCw, Square } from "lucide-react";
 import { PortCopy, PortLink } from "@/components/address";
+import { Explore } from "@/components/explore";
 import { useConfirm } from "@/components/confirm";
 import { Plate } from "@/components/plate";
 import { Badge } from "@/components/ui/badge";
@@ -41,6 +42,7 @@ export function ServicesView({ services, busy, run }: { services: Service[]; bus
               <div className="flex gap-2">
                 {s.active ? (
                   <>
+                    {s.explore && <Explore name={name} target={{ service: s.name }} />}
                     <Button size="sm" variant="ghost" disabled={off} onClick={go("restart")}><RotateCw />Relancer</Button>
                     <Button size="sm" variant="outline" disabled={off} onClick={go("stop")}><Square />Arrêter</Button>
                   </>

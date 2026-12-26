@@ -1,11 +1,14 @@
-import { Download, ExternalLink, Pencil, Play, RotateCw, Square, Trash2, X } from "lucide-react";
+import { Download, ExternalLink, Pencil, Play, RotateCw, Share2, Square, Trash2, X } from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { PortCopy, PortLink } from "./address";
 import { bytes, canOpen, duration, gitText, gpuOf, isOn, mainPort, percent, shortPath, usePoll, type EnvProject, type Gpu, type LocalApp } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { EnvFiles } from "./env-files";
+import { Explore } from "./explore";
 import { Log } from "./log";
 import { Plate, STATES } from "./plate";
+import { ShareDialog } from "./share";
 
 export type Act = (app: LocalApp, action: "start" | "stop" | "restart" | "delete" | "install") => void;
 
@@ -15,6 +18,8 @@ export function AppDetail({ app, needs, gpus, busy, act, open, edit, close }: {
   const { data, error } = usePoll<{ text: string }>(`/api/logs?id=${app.id}`, 2000);
   const env = usePoll<{ projects: EnvProject[] }>(app.tunnel ? null : `/api/env?path=${encodeURIComponent(app.cwd)}`, 10000).data?.projects[0];
   const on = isOn(app);
+  const [sharing, setSharing] = useState<string | null>(null);
+  const shared = app.share && !app.share.locked ? app.share : null;
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 p-5">
       <div className="flex items-center gap-3 pr-8 xl:pr-0">
@@ -31,6 +36,8 @@ export function AppDetail({ app, needs, gpus, busy, act, open, edit, close }: {
         ) : on ? (
           <>
             {canOpen(app) && <Button size="sm" onClick={() => open(app)}><ExternalLink />Ouvrir</Button>}
+            {app.state === "running" && app.tunnel?.explore && <Explore name={app.name} target={{ id: app.id }} />}
+            {app.state === "running" && !app.tunnel && app.ports.length > 0 && <Button size="sm" variant="outline" onClick={() => setSharing(app.id)}><Share2 />{shared ? "Partagée" : "Partager"}</Button>}
             <Button size="sm" variant="outline" disabled={busy} onClick={() => act(app, "restart")}><RotateCw />Relancer</Button>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => act(app, "stop")}><Square />Arrêter</Button>
           </>
@@ -50,6 +57,7 @@ export function AppDetail({ app, needs, gpus, busy, act, open, edit, close }: {
           app.git && ["Git", gitText(app.git)],
           needs && ["Démarre après", needs],
           on && [app.ports.length > 1 ? "Adresses" : "Adresse", app.ports.length ? <span className="flex flex-wrap gap-x-4 gap-y-1">{app.ports.map((p) => app.tunnel && !app.tunnel.web ? <PortCopy key={p} port={p} /> : <PortLink key={p} port={p} scheme={app.schemes[p]} open={p === mainPort(app) ? () => open(app) : undefined} />)}</span> : "aucun port ouvert"],
+          shared && ["Partagée sur", <button type="button" className="text-left break-all text-gold underline-offset-4 hover:underline" onClick={() => setSharing(app.id)}>{shared.url}</button>],
           on && app.uptime != null && ["Depuis", duration(app.uptime)],
           on && ["Processeur", percent(app.cpu)],
           ...gpus.map((g) => on && [`GPU ${g.short}`, g.per_app ? percent(gpuOf(app, g)) : g.note ?? "Non détaillé par app"]),
@@ -59,6 +67,8 @@ export function AppDetail({ app, needs, gpus, busy, act, open, edit, close }: {
         ))}
       </dl>
       <Hints app={app} />
+      {app.exposed.length > 0 && <p className="text-sm text-gold">Cette app ouvre elle-même le port {app.exposed.join(", ")} à tout ton réseau, sans code. Pour la réserver à ce PC, fais-la écouter sur 127.0.0.1.</p>}
+      {sharing === app.id && on && <ShareDialog key={app.id} app={app} onClose={() => setSharing(null)} />}
       {env && (
         <div className="grid gap-2">
           <h3 className="text-sm font-medium">Fichiers .env</h3>
