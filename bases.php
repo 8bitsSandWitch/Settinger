@@ -6,9 +6,12 @@ if ($hote === '' || ($_SERVER['HTTP_HOST'] ?? '') !== $hote) {
     http_response_code(403);
     exit('Adresse refusée.');
 }
-if (is_string($_GET['cle'] ?? null) && hash_equals($reglages['cle'], $_GET['cle'])) {
+// Ticket à usage unique : seul celui qui réussit à retirer le fichier peut entrer
+$fichier = preg_replace('/\.json$/', '.ticket', (string) getenv('SETTINGER_BASES'));
+$ticket = json_decode((string) @file_get_contents($fichier), true);
+if (is_string($_GET['ticket'] ?? null) && is_string($ticket) && hash_equals($ticket, $_GET['ticket']) && @unlink($fichier)) {
     setcookie('settinger_bases', $reglages['cle'], ['path' => '/', 'httponly' => true, 'samesite' => 'Lax']);
-    unset($_GET['cle']);
+    unset($_GET['ticket']);
     header('Referrer-Policy: no-referrer');
     header('Location: /?' . http_build_query($_GET), true, 303);
     exit;

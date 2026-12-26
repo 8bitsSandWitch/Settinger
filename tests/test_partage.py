@@ -1,6 +1,7 @@
 """Passerelle de partage, avec une fausse app sur ce PC."""
 import asyncio, sys, time, unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import partage
@@ -109,6 +110,30 @@ class Partage(unittest.IsolatedAsyncioTestCase):
         writer.write(b"salut")
         self.assertEqual(await asyncio.wait_for(reader.read(), 5), b"echo:salut")
         writer.close()
+
+    async def test_taille_du_corps_toujours_transmise(self):
+        await self.ask("POST /", self.cookie, "Content-Length: 5", "Connection: Content-Length, Host, Cookie", body=b"abcde")
+        await self.ask("POST /", self.cookie, "Transfer-Encoding: chunked", "Connection: Transfer-Encoding", body=b"2\r\nab\r\n0\r\n\r\n")
+        self.assertIn("Content-Length: 5\r\n", self.seen[0][0])
+        self.assertIn(f"Host: localhost:{self.target}\r\n", self.seen[0][0])
+        self.assertIn("Transfer-Encoding: chunked\r\n", self.seen[1][0])
+        self.assertEqual([s[1] for s in self.seen], [b"abcde", b"2\r\nab\r\n0\r\n\r\n"])
+
+    async def test_heure_passee(self):
+        self.p.r["fin"] = time.time() - 1
+        self.assertIn(" 403 ", await self.ask("GET /", self.cookie))
+        self.assertTrue(self.p.fin.is_set())
+        self.assertEqual(self.seen, [])
+
+    async def test_retour_de_veille(self):
+        """La minuterie n'a presque pas avancé, l'heure réelle si."""
+        real, jump, waited = time.time, [0], asyncio.wait_for
+
+        async def attente(x, t):
+            jump[0] = 9999
+            return await waited(x, 0.01)
+        with mock.patch.object(partage.time, "time", lambda: real() + jump[0]), mock.patch.object(partage.asyncio, "wait_for", attente):
+            self.assertEqual(await partage.servir({**self.p.r, "port": 0, "fin": real() + 3600}), 0)
 
     async def test_app_arretee(self):
         self.p.r["cible"] = 1

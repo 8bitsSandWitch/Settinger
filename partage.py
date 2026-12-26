@@ -122,12 +122,12 @@ class Passerelle:
     def autorise(self, heads):
         return any(compare_digest(v.encode(), self.r["session"].encode()) for c in tous(heads, "cookie") for k, _, v in [p.strip().partition("=") for p in c.split(";")] if k == self.cookie)
 
-    def vers_app(self, first, heads, upgrade):
+    def vers_app(self, first, heads, upgrade, size):
         out = [("Host", f"localhost:{self.r['cible']}")]
         named = {t.strip().lower() for v in tous(heads, "connection") for t in v.split(",")}
         for n, v in heads:
             low = n.lower()
-            if low in SAUTS or low in named or low in ("host", "expect", "forwarded") or low.startswith("x-forwarded-"):
+            if low in SAUTS or low in named or low in ("host", "expect", "forwarded", "content-length", "transfer-encoding", "trailer") or low.startswith("x-forwarded-"):
                 continue
             if low == "cookie":
                 v = "; ".join(p.strip() for p in v.split(";") if p.strip().partition("=")[0] != self.cookie)
@@ -136,6 +136,9 @@ class Passerelle:
             elif low in ("origin", "referer") and (v == self.public or v.startswith(self.public + "/")):
                 v = self.local + v[len(self.public):]
             out.append((n, v))
+        # la taille est réécrite : l'app doit lire exactement le corps que la passerelle a compris
+        if size is not None:
+            out.append(("Transfer-Encoding", "chunked") if size == "chunked" else ("Content-Length", str(size)))
         out += [("Connection", "Upgrade"), ("Upgrade", "websocket")] if upgrade else [("Connection", "close")]
         return tete(first, out)
 
@@ -168,6 +171,9 @@ class Passerelle:
 
     async def repondre(self, reader, writer):
         first, heads = await asyncio.wait_for(lire_tete(reader), 15)
+        if time.time() >= self.r["fin"]:
+            self.fin.set()
+            return writer.write(self.page(403, "Partage terminé", "Relance le partage depuis Settinger."))
         m = re.fullmatch(r"([A-Z]{1,20}) (/[^\s]*) HTTP/1\.1", first)
         if not m:
             raise Invalide
@@ -195,7 +201,7 @@ class Passerelle:
         up_reader, up_writer = link
         sending = None
         try:
-            up_writer.write(self.vers_app(first, heads, upgrade))
+            up_writer.write(self.vers_app(first, heads, upgrade, size))
             await up_writer.drain()
             if size:
                 sending = asyncio.create_task(copier(reader, up_writer, size))
@@ -258,11 +264,14 @@ async def servir(r):
     p = Passerelle(r)
     server = await asyncio.start_server(p.client, r["ip"], r["port"], limit=TETE)
     try:
-        await asyncio.wait_for(p.fin.wait(), max(1, r["fin"] - time.time()))
+        # l'heure réelle est relue souvent : une minuterie s'arrête pendant la mise en veille du PC
+        while (left := r["fin"] - time.time()) > 0 and not p.fin.is_set():
+            try:
+                await asyncio.wait_for(p.fin.wait(), min(left, 10))
+            except asyncio.TimeoutError:
+                pass
         await asyncio.sleep(0.5)  # le temps d'envoyer la dernière page
-        return 3
-    except asyncio.TimeoutError:
-        return 0
+        return 3 if p.erreurs >= ESSAIS else 0
     finally:
         server.close()
 

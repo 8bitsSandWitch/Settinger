@@ -37,6 +37,7 @@ class Acces(unittest.TestCase):
                 port = s.getsockname()[1]
             host = f"settinger.localhost:{port}"
             (t / "r.json").write_text(json.dumps({"hote": host, "cle": "CLE"}))
+            (t / "r.ticket").write_text(json.dumps("TICKET"))
             env = {**os.environ, "SETTINGER_BASES": str(t / "r.json"), "SETTINGER_ADMINER": str(t / "adminer.php")}
             p = subprocess.Popen(["php", "-S", f"127.0.0.1:{port}", str(bases.ICI / "bases.php")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
@@ -52,12 +53,14 @@ class Acces(unittest.TestCase):
                     return r.status, dict(r.getheaders()), r.read().decode()
 
                 self.assertEqual(get("/?pgsql=x")[0], 403)
-                self.assertEqual(get("/?pgsql=x&cle=faux")[0], 403)
-                self.assertEqual(get("/?pgsql=x&cle[]=CLE")[0], 403)
-                self.assertEqual(get("/?pgsql=x&cle=CLE", Host="site-piege.example")[0], 403)
-                code, heads, _ = get("/?pgsql=x&cle=CLE")
+                self.assertEqual(get("/?pgsql=x&ticket=faux")[0], 403)
+                self.assertEqual(get("/?pgsql=x&ticket[]=TICKET")[0], 403)
+                self.assertEqual(get("/?pgsql=x&ticket=TICKET", Host="site-piege.example")[0], 403)
+                self.assertEqual(get("/?pgsql=x&cle=CLE")[0], 403)
+                code, heads, _ = get("/?pgsql=x&ticket=TICKET")
                 self.assertEqual((code, heads["Location"]), (303, "/?pgsql=x"))
                 self.assertIn("HttpOnly", heads["Set-Cookie"])
+                self.assertEqual(get("/?pgsql=x&ticket=TICKET")[0], 403)  # déjà utilisé
                 code, heads, body = get("/?pgsql=x", Cookie="settinger_bases=CLE")
                 self.assertEqual((code, body), (200, "BASE x"))
                 self.assertNotIn("adminer.org", heads["Content-Security-Policy"])

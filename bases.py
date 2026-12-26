@@ -10,6 +10,7 @@ EMPREINTE = "97c850d110c9b3207ccdea5f83c6314f2e4faacff2607e9d9d143ac89a826b70"
 ADRESSE = f"https://github.com/vrana/adminer/releases/download/v{VERSION}/adminer-{VERSION}.php"
 DOSSIER = Path.home() / ".local/share/settinger"
 ICI = Path(__file__).resolve().parent
+FORMAT = 2  # à augmenter si les réglages ou la commande de PHP changent
 HOTE = "settinger.localhost"  # nom à part : ses cookies ne sont pas envoyés aux apps de localhost
 # port habituel -> (paramètre d'Adminer, compte proposé, extension PHP, paquet Ubuntu)
 BASES = {3306: ("server", "root", "mysqli", "php-mysql"), 5432: ("pgsql", "postgres", "pgsql", "php-pgsql")}
@@ -56,16 +57,18 @@ def ouvrir(kind, port, unit, folder):
         r = json.loads(state.read_text()) if active else None
     except (OSError, ValueError):
         r = None
-    if not r or not repond("127.0.0.1", r["port"]):
+    if not r or r.get("format") != FORMAT or not repond("127.0.0.1", r["port"]):
         r = demarrer(php, telecharger(), unit, state)
-    return f"http://{r['hote']}/?" + urlencode({"cle": r["cle"], param: f"127.0.0.1:{port}", "username": user})
+    ticket = secrets.token_urlsafe(32)
+    ecrire(state.with_suffix(".ticket"), ticket)  # une seule utilisation : l'adresse reste dans l'historique du navigateur
+    return f"http://{r['hote']}/?" + urlencode({"ticket": ticket, param: f"127.0.0.1:{port}", "username": user})
 
 
 def demarrer(php, adminer, unit, state):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    r = {"port": port, "hote": f"{HOTE}:{port}", "cle": secrets.token_urlsafe(32)}
+    r = {"format": FORMAT, "port": port, "hote": f"{HOTE}:{port}", "cle": secrets.token_urlsafe(32)}
     sessions = state.with_suffix(".sessions")
     sessions.mkdir(parents=True, exist_ok=True, mode=0o700)
     ecrire(state, r)
@@ -73,7 +76,7 @@ def demarrer(php, adminer, unit, state):
     subprocess.run(["systemctl", "--user", "reset-failed", unit], capture_output=True, timeout=10)
     p = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}", "--description=Settinger : bases de données", "-p", "RuntimeMaxSec=8h",
                         "-E", f"SETTINGER_BASES={state}", "-E", f"SETTINGER_ADMINER={adminer}", "-E", "PHP_CLI_SERVER_WORKERS=4", "--",
-                        php, "-d", f"session.save_path={sessions}", "-d", "expose_php=0", "-d", "display_errors=0", "-S", f"127.0.0.1:{port}", str(ICI / "bases.php")],
+                        php, "-q", "-d", f"session.save_path={sessions}", "-d", "expose_php=0", "-d", "display_errors=0", "-S", f"127.0.0.1:{port}", str(ICI / "bases.php")],
                        capture_output=True, text=True, timeout=20)
     for _ in range(40):
         if repond("127.0.0.1", port):
