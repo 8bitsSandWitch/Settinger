@@ -1,4 +1,4 @@
-import { Boxes, Gauge, LayoutGrid, Moon, Network, PanelLeftClose, PanelLeftOpen, Server, Sun, type LucideIcon } from "lucide-react";
+import { Boxes, Gauge, KeyRound, LayoutGrid, Moon, Network, PanelLeftClose, PanelLeftOpen, Server, Sun, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Toaster, toast } from "sonner";
 import type { Act } from "@/components/app-detail";
@@ -9,12 +9,13 @@ import { Progress } from "@/components/ui/progress";
 import { api, bytes, isOn, percent, usePoll, type Machine, type Status } from "@/lib/api";
 import { useSaved } from "@/lib/use-saved";
 import { cn } from "@/lib/utils";
+import { AccessView } from "@/views/access";
 import { AppsView } from "@/views/apps";
 import { ResourcesView } from "@/views/resources";
 import { PackagesView } from "@/views/packages";
 import { PortsView, ServicesView, type Run } from "@/views/system";
 
-const PAGES = [["apps", "Apps", LayoutGrid], ["services", "Services", Server], ["ports", "Ports", Network], ["resources", "Ressources", Gauge], ["packages", "Packages", Boxes]] as const satisfies readonly (readonly [string, string, LucideIcon])[];
+const PAGES = [["apps", "Apps", LayoutGrid], ["services", "Services", Server], ["ports", "Ports", Network], ["resources", "Ressources", Gauge], ["packages", "Packages", Boxes], ["access", "Git et SSH", KeyRound]] as const satisfies readonly (readonly [string, string, LucideIcon])[];
 type Page = (typeof PAGES)[number][0];
 const readPage = () => PAGES.find(([id]) => location.hash === `#${id}` || location.hash.startsWith(`#${id}/`))?.[0] ?? "apps";
 /** Projet ouvert dans la page Packages : #packages/<dossier> */
@@ -84,7 +85,7 @@ function Shell({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   const counts: Partial<Record<Page, number>> = status ? { apps: status.apps.filter(isOn).length, services: status.services.filter((s) => s.active).length, ports: status.others.length } : {};
   const nav = (mobile: boolean) => PAGES.map(([id, label, Icon]) => (
     <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined} title={!mobile && slim ? label : undefined}
-      className={cn("relative flex items-center rounded-lg transition-colors", mobile ? "flex-1 flex-col gap-0.5 py-2 text-xs" : slim ? "h-10 justify-center" : "gap-3 px-3 py-2",
+      className={cn("relative flex items-center rounded-lg transition-colors", mobile ? "min-w-0 flex-1 flex-col gap-0.5 py-2 text-[11px]" : slim ? "h-10 justify-center" : "gap-3 px-3 py-2",
         page === id ? (mobile ? "text-gold" : "bg-plum font-medium") : "text-muted-foreground hover:text-foreground", !mobile && page !== id && "hover:bg-muted")}>
       <Icon className={cn("size-[18px]", page === id && "text-gold")} aria-hidden />
       <span className={mobile ? "" : slim ? "sr-only" : "flex-1"}>{label}</span>
@@ -109,7 +110,7 @@ function Shell({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       <header className="flex items-center justify-between border-b bg-card px-4 py-2 md:hidden">{logo(false)}{theme}</header>
       <main className="mx-auto max-w-[1360px] p-4 pb-28 md:p-6">
         {error && <p role="alert" className="mb-4 rounded-lg border border-bad p-3 text-bad">{error}</p>}
-        {page === "packages" ? <PackagesView path={path} /> : page === "resources" ? <ResourcesView /> : !status ? (!error && <p className="text-muted-foreground">Lecture de l'état des apps…</p>)
+        {page === "packages" ? <PackagesView path={path} /> : page === "access" ? <AccessView /> : page === "resources" ? <ResourcesView /> : !status ? (!error && <p className="text-muted-foreground">Lecture de l'état des apps…</p>)
           : page === "services" ? <ServicesView services={status.services} busy={busy} run={run} />
           : page === "ports" ? <PortsView others={status.others} busy={busy} run={run} />
           : <AppsView status={status} busy={busy} act={act} refresh={refresh} />}

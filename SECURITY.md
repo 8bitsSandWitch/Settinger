@@ -18,7 +18,10 @@ Projet personnel : les réponses se font selon disponibilité. Seule la dernièr
 - Politique de contenu stricte (CSP), affichage dans une autre page interdit.
 - Services système limités à la liste des réglages. Les droits administrateur sont demandés par le système, jamais par Settinger.
 - Nettoyage limité aux dossiers de dépendances et de compilation trouvés par l'analyse. Refusé s'ils sont enregistrés dans git, utilisés par un programme, ou impossibles à recréer.
-- Aucune donnée envoyée à l'extérieur, aucune mesure d'audience. Seule l'installation de packages, à la demande, télécharge depuis Internet.
+- Aucune donnée envoyée à l'extérieur, aucune mesure d'audience. Seuls l'installation de packages et le test d'un serveur SSH, à la demande, utilisent le réseau.
+- Clés SSH : le contenu d'une clé privée n'est jamais lu ni affiché. La phrase secrète d'une nouvelle clé n'est ni gardée ni visible dans la liste des processus.
+- `~/.ssh/config` : champs contrôlés, nouveau fichier validé par `ssh` avant remplacement, ancien fichier copié dans `~/.ssh/settinger-sauvegardes` (20 dernières versions).
+- Le test d'une connexion n'accepte jamais un serveur inconnu.
 
 ## Limites connues
 

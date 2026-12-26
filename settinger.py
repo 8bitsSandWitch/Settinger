@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import acces
 import projets
 from mesures import Mesures, programme
 from projets import distributions, norm
@@ -26,8 +27,7 @@ UID = os.getuid()
 config_lock = threading.Lock()
 
 
-class Erreur(Exception):
-    """Message destiné à l'utilisateur."""
+Erreur = acces.Refus  # message destiné à l'utilisateur
 
 
 def run(*args, timeout=30, **kw):
@@ -996,13 +996,88 @@ def project_action(d):
     begin(title, folder, steps)
 
 
+# ---------- git et SSH ----------
+repos_cache = {"at": 0.0, "roots": None, "paths": []}
+
+
+def repos():
+    roots = scan_roots(load())
+    if repos_cache["roots"] != roots or time.monotonic() - repos_cache["at"] > 60:
+        repos_cache.update(roots=roots, paths=acces.depots(roots), at=time.monotonic())
+    return repos_cache["paths"]
+
+
+def access(q):
+    hosts, identities = acces.serveurs(acces.lire_config()), load().get("identities", [])
+    found = [acces.juger(acces.lire_depot(p), identities, hosts) for p in repos()]
+    base = acces.lire_depot(HOME)  # réglage général
+    return {"identities": identities, "repos": found, "default": {"name": base["name"], "email": base["email"]},
+            "keys": acces.cles(hosts), "hosts": hosts, "terminal": bool(acces.terminal())}
+
+
+def save_identity(d):
+    v = {k: " ".join(str(d.get(k) or "").split()) for k in ("label", "name", "email", "host")}
+    if not v["label"] or not v["name"]:
+        raise Erreur("Le titre et le nom sont obligatoires.")
+    if any(len(x) > 120 for x in v.values()) or not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+", v["email"]):
+        raise Erreur("Adresse e-mail invalide.")
+    if v["host"] and v["host"] not in [h["alias"] for h in acces.serveurs(acces.lire_config())]:
+        raise Erreur("Ce serveur SSH n'existe plus.")
+    owners = list(dict.fromkeys(re.findall(r"[\w.-]+", str(d.get("owners") or ""))))
+    with config_lock:
+        cfg = load()
+        known = cfg.setdefault("identities", [])
+        for i in known:
+            if i["id"] != d.get("id"):
+                if i["email"].lower() == v["email"].lower():
+                    raise Erreur(f"Cette adresse est déjà celle de « {i['label']} ».")
+                if both := {o.lower() for o in owners} & {o.lower() for o in i["owners"]}:
+                    raise Erreur(f"Le compte {both.pop()} est déjà rattaché à « {i['label']} ».")
+        new = {"id": d.get("id") or uuid.uuid4().hex[:8], **v, "owners": owners}
+        if any(i["id"] == new["id"] for i in known):
+            cfg["identities"] = [new if i["id"] == new["id"] else i for i in known]
+        elif d.get("id"):
+            raise Erreur("Cette identité n'existe plus.")
+        else:
+            known.append(new)
+        save(cfg)
+
+
+def access_action(d):
+    act, alias = d.get("action"), str(d.get("alias") or "")
+    if act == "identity":
+        save_identity(d)
+    elif act == "identity-delete":
+        with config_lock:
+            cfg = load()
+            cfg["identities"] = [i for i in cfg.get("identities", []) if i["id"] != d.get("id")]
+            save(cfg)
+    elif act == "apply":
+        identity = next((i for i in load().get("identities", []) if i["id"] == d.get("id")), None)
+        if not identity or d.get("path") not in repos():
+            raise Erreur("Projet ou identité introuvable. Recharge la page.")
+        acces.appliquer(d["path"], identity, acces.serveurs(acces.lire_config()))
+    elif act == "key":
+        acces.creer_cle(d)
+    elif act == "host":
+        acces.enregistrer_serveur(d)
+    elif act == "host-delete":
+        acces.retirer_serveur(alias)
+    elif act == "test":
+        return acces.tester(alias, acces.serveurs(acces.lire_config()))
+    elif act == "terminal":
+        acces.ouvrir(alias, acces.serveurs(acces.lire_config()))
+    else:
+        raise Erreur("Action inconnue.")
+
+
 # ---------- HTTP ----------
 GET = {"/api/status": lambda q: status(), "/api/resources": lambda q: resources(), "/api/packages": lambda q: packages(q.get("path", [None])[0]),
-       "/api/disk": disk_status, "/api/project": project_detail, "/api/detect": detect,
+       "/api/disk": disk_status, "/api/project": project_detail, "/api/detect": detect, "/api/access": access,
        "/api/logs": lambda q: logs(q.get("id", [""])[0])}
 POST = {"/api/app": app_action, "/api/app/save": save_app, "/api/category": category_action, "/api/port/stop": stop_port,
         "/api/service": service_action, "/api/packages": package_job, "/api/disk": disk_action, "/api/project": project_action,
-        "/api/series/cancel": cancel_series}
+        "/api/series/cancel": cancel_series, "/api/access": access_action}
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -36,6 +36,16 @@ export type Disk = {
 export type Section = { kind: Kind; tool: string; available: boolean; packages: (Pack & { direct: boolean; dev: boolean })[] };
 export type Project = { path: string; name: string; sections: Section[]; artifacts: Artifact[]; groups: boolean; free: number; job: Job };
 
+export type Identity = { id: string; label: string; name: string; email: string; host: string; owners: string[] };
+export type SshHost = { alias: string; hostname: string; user: string; port: string; identityfile: string; editable: boolean; forge: string | null };
+export type SshKey = { name: string; path: string; kind: string; comment: string; public: string; fingerprint: string; private: boolean; exposed: boolean; hosts: string[] };
+/** `expected` : identité qui corrigerait l'écart décrit par `warning`. */
+export type Repo = {
+  path: string; name: string; email: string; local: boolean; identity: string | null; expected: string | null; warning: string | null;
+  remote: { host: string; path: string; owner: string; ssh: boolean } | null;
+};
+export type Access = { identities: Identity[]; repos: Repo[]; default: { name: string; email: string }; keys: SshKey[]; hosts: SshHost[]; terminal: boolean };
+
 export async function api<T = { ok: true }>(url: string, body?: object): Promise<T> {
   let r: Response;
   try {
