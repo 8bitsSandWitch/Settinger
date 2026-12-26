@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, Download, GitBranch, LoaderCircle, ExternalLink, Fo
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AppDetail, Hints, type Act } from "@/components/app-detail";
+import { PortLink } from "@/components/address";
 import { AppForm } from "@/components/app-form";
 import { useConfirm } from "@/components/confirm";
 import { CategoryDialog, type Naming } from "@/components/category-dialog";
@@ -10,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import { api, bytes, gitText, gpuOf, isOn, percent, type Gpu, type LocalApp, type Status } from "@/lib/api";
+import { api, bytes, gitText, gpuOf, isOn, mainPort, percent, type Gpu, type LocalApp, type Status } from "@/lib/api";
 import { useMedia } from "@/lib/use-media";
 import { useSaved } from "@/lib/use-saved";
 import { cn } from "@/lib/utils";
@@ -19,7 +20,7 @@ const FILTERS = [["all", "Toutes"], ["on", "En marche"], ["off", "Arrêtées"]] 
 
 async function openApp(a: LocalApp) {
   const w = window.open("", "_blank");
-  let url = `http://localhost:${a.port ?? a.ports[0]}`;
+  let url = `http://localhost:${mainPort(a)}`;
   try { url = (await api<{ url: string | null }>(`/api/logs?id=${a.id}`)).url ?? url; } catch { /* adresse simple */ }
   if (w) { w.opener = null; w.location.href = url; }
 }
@@ -213,6 +214,7 @@ function Item({ card, app, gpus, busy, selected, act, select, edit, classify }: 
     <div className="min-w-0 flex-1">
       <button type="button" onClick={select} aria-current={selected || undefined} className="max-w-full text-left font-medium break-words after:absolute after:inset-0">{app.name}</button>
       <p className={cn("text-sm", STATES[app.state].text)}>{STATES[app.state].label}</p>
+      {on && mainPort(app) && <PortLink port={mainPort(app)} open={() => openApp(app)} />}
       {on && <p className="text-sm text-muted-foreground tabular-nums">CPU {percent(app.cpu)}, {gpus.filter((g) => g.per_app).map((g) => `GPU ${g.short} ${percent(gpuOf(app, g))}, `)}{bytes(app.memory)}</p>}
       {app.git && <p className="flex items-center gap-1.5 text-sm text-muted-foreground"><GitBranch className="size-3.5 shrink-0" aria-hidden /><span className="min-w-0 truncate" title={gitText(app.git)}>{gitText(app.git)}</span></p>}
       <Hints app={app} />

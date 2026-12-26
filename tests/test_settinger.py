@@ -99,6 +99,13 @@ class Categorie(unittest.TestCase):
         self.assertEqual(settinger.group_of({"cwd": "/srv/x", "category": "Perso"}), "Perso")
 
 
+class Services(unittest.TestCase):
+    def test_port_seulement_s_il_est_ouvert(self):
+        self.assertEqual(settinger.service_port("mysql.service", {3306: {}}), {"port": 3306, "web": False})
+        self.assertEqual(settinger.service_port("apache2.service", {3306: {}}), {"port": None, "web": True})
+        self.assertEqual(settinger.service_port("docker.service", {}), {"port": None, "web": False})
+
+
 class Gpu(unittest.TestCase):
     CARTES = "0, 00000000:01:00.0, 42\n1, 00000000:02:00.0, [N/A]\n"
     PMON = ("# gpu         pid   type     sm    mem    enc    dec    command\n"

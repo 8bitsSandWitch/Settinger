@@ -1,6 +1,7 @@
 import { Download, ExternalLink, Pencil, Play, RotateCw, Square, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { bytes, duration, gitText, gpuOf, isOn, percent, shortPath, usePoll, type Gpu, type LocalApp } from "@/lib/api";
+import { PortLink } from "./address";
+import { bytes, duration, gitText, gpuOf, isOn, mainPort, percent, shortPath, usePoll, type Gpu, type LocalApp } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Log } from "./log";
 import { Plate, STATES } from "./plate";
@@ -46,7 +47,7 @@ export function AppDetail({ app, needs, gpus, busy, act, open, edit, close }: {
           ["Dossier", shortPath(app.cwd)],
           app.git && ["Git", gitText(app.git)],
           needs && ["Démarre après", needs],
-          on && ["Ports", app.ports.join(", ") || "aucun"],
+          on && [app.ports.length > 1 ? "Adresses" : "Adresse", app.ports.length ? <span className="flex flex-wrap gap-x-4 gap-y-1">{app.ports.map((p) => <PortLink key={p} port={p} open={p === mainPort(app) ? () => open(app) : undefined} />)}</span> : "aucun port ouvert"],
           on && app.uptime != null && ["Depuis", duration(app.uptime)],
           on && ["Processeur", percent(app.cpu)],
           ...gpus.map((g) => on && [`GPU ${g.short}`, g.per_app ? percent(gpuOf(app, g)) : g.note ?? "Non détaillé par app"]),

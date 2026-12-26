@@ -331,6 +331,18 @@ def name_of(pid):
     return names[key]
 
 
+# port habituel d'un service, et s'il s'ouvre dans un navigateur
+SERVICES = {"apache2": (80, True), "nginx": (80, True), "caddy": (80, True), "jenkins": (8080, True), "grafana-server": (3000, True),
+            "mysql": (3306, False), "mariadb": (3306, False), "postgresql": (5432, False), "redis-server": (6379, False),
+            "mongod": (27017, False), "memcached": (11211, False), "rabbitmq-server": (5672, False)}
+
+
+def service_port(name, ports):
+    """Le port n'est donné que s'il est ouvert : un service peut être réglé autrement."""
+    port, web = SERVICES.get(name.removesuffix(".service"), (None, False))
+    return {"port": port if port in ports else None, "web": web}
+
+
 def scan():
     """État complet, et les processus de chaque app."""
     cfg, procs, ports = load(), processes(), listeners()
@@ -366,7 +378,7 @@ def scan():
             p = procs[mine[0]]
             others.append({"port": n, "cmd": " ".join(p["argv"])[:300], "cwd": p["cwd"], "public": e["public"]})
     names = cfg.get("services", [])
-    services = [{"name": n, "active": s.get("ActiveState") == "active", "desc": s.get("Description", "")}
+    services = [{"name": n, "active": s.get("ActiveState") == "active", "desc": s.get("Description", ""), **service_port(n, ports)}
                 for n, s in units([f"{x}.service" for x in names], user=False).items() if s.get("LoadState") == "loaded"]
     return {"apps": apps, "categories": cfg.get("categories", []), "others": others, "services": services, "machine": machine(),
             "series": {k: series[k] for k in ("id", "running", "title", "step", "errors")}}, pids

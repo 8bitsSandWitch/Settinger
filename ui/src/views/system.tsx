@@ -1,4 +1,5 @@
 import { Globe, Play, RotateCw, Square } from "lucide-react";
+import { PortCopy, PortLink } from "@/components/address";
 import { useConfirm } from "@/components/confirm";
 import { Plate } from "@/components/plate";
 import { Badge } from "@/components/ui/badge";
@@ -35,6 +36,7 @@ export function ServicesView({ services, busy, run }: { services: Service[]; bus
               <div className="min-w-40 flex-1">
                 <p className="font-medium">{name}</p>
                 <p className="text-sm text-muted-foreground"><span className={s.active ? "text-ok" : ""}>{s.active ? "En marche" : "Arrêté"}</span>, {s.desc}</p>
+                {s.active && s.port && (s.web ? <PortLink port={s.port} /> : <PortCopy port={s.port} />)}
               </div>
               <div className="flex gap-2">
                 {s.active ? (
@@ -65,6 +67,7 @@ export function PortsView({ others, busy, run }: { others: OtherPort[]; busy: Se
             <div className="min-w-48 flex-1">
               <p className="font-mono text-sm break-all">{o.cmd}</p>
               <p className="text-sm text-muted-foreground">{shortPath(o.cwd)}</p>
+              <PortLink port={o.port} />
               {o.public && <Badge variant="outline" className="mt-1 border-gold text-gold"><Globe />Visible sur tout le réseau</Badge>}
             </div>
             <Button size="sm" variant="outline" disabled={busy.has(`p${o.port}`)} onClick={() => confirm({
