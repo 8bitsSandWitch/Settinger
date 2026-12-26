@@ -3,7 +3,7 @@
 
 Bibliothèque standard uniquement. N'écoute que sur 127.0.0.1.
 """
-import json, os, re, shutil, signal, subprocess, threading, time, tomllib, uuid
+import json, os, re, shutil, signal, socket, ssl, subprocess, threading, time, tomllib, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -44,9 +44,17 @@ def login_path():
     try:
         out = subprocess.run(["bash", "-lic", 'printf "\\n@@%s@@\\n" "$PATH"'], capture_output=True,
                              text=True, timeout=15, stdin=subprocess.DEVNULL, start_new_session=True).stdout
-        return re.search(r"@@(.*)@@", out).group(1)
+        path = re.search(r"@@(.*)@@", out).group(1)
     except (subprocess.TimeoutExpired, AttributeError):
-        return os.environ.get("PATH", "/usr/bin:/bin")
+        path = os.environ.get("PATH", "/usr/bin:/bin")
+    return ":".join([path, *(b for b in node_bins() if b not in path.split(":"))])
+
+
+def node_bins():
+    """Autres versions de Node installées par nvm, la plus récente d'abord. En fin de PATH, elles ne servent
+    qu'à trouver un outil global absent de la version active, comme pnpm après une mise à jour de Node."""
+    found = (HOME / ".nvm/versions/node").glob("v*/bin")
+    return [str(b) for b in sorted(found, key=lambda b: [int(n) for n in re.findall(r"\d+", b.parent.name)], reverse=True)]
 
 
 # ---------- configuration ----------
@@ -331,6 +339,41 @@ def name_of(pid):
     return names[key]
 
 
+# ---------- http ou https ----------
+schemes = {}  # (port, processus) -> "http", "https", ou "" si localhost ne répond pas
+
+
+def probe(port):
+    """Tente une ouverture TLS : c'est la seule façon de savoir quelle adresse donner au navigateur."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # rien n'est envoyé, un certificat local suffit
+    for host in ("127.0.0.1", "::1"):
+        try:
+            s = socket.create_connection((host, port), timeout=1.5)
+        except OSError:
+            continue
+        with s:
+            try:
+                with ctx.wrap_socket(s):
+                    return "https"
+            except ssl.SSLError as e:
+                return "https" if "ALERT" in (e.reason or "") else "http"  # une alerte TLS vient d'un serveur TLS
+            except OSError:
+                return "http"
+    return ""
+
+
+def scheme(port, ports):
+    """Réponse gardée tant que le même programme tient le port. « http » en attendant le premier essai."""
+    key = (port, frozenset(ports[port]["pids"]))
+    if key not in schemes:
+        for old in [k for k in list(schemes) if k[0] == port or k[0] not in ports]:
+            schemes.pop(old, None)
+        schemes[key] = "http"
+        threading.Thread(target=lambda: schemes.update({key: probe(port)}), daemon=True).start()
+    return schemes.get(key, "http")
+
+
 # port habituel d'un service, et s'il s'ouvre dans un navigateur
 SERVICES = {"apache2": (80, True), "nginx": (80, True), "caddy": (80, True), "jenkins": (8080, True), "grafana-server": (3000, True),
             "mysql": (3306, False), "mariadb": (3306, False), "postgresql": (5432, False), "redis-server": (6379, False),
@@ -340,7 +383,9 @@ SERVICES = {"apache2": (80, True), "nginx": (80, True), "caddy": (80, True), "je
 def service_port(name, ports):
     """Le port n'est donné que s'il est ouvert : un service peut être réglé autrement."""
     port, web = SERVICES.get(name.removesuffix(".service"), (None, False))
-    return {"port": port if port in ports else None, "web": web}
+    if port not in ports:
+        return {"port": None, "web": web, "scheme": ""}
+    return {"port": port, "web": web, "scheme": scheme(port, ports) if web else ""}
 
 
 def scan():
@@ -368,7 +413,7 @@ def scan():
             state = "failed" if s == "failed" else "stopped"
         pm = manager(a)
         install = bool(pm) and not (Path(a["cwd"]) / "node_modules").exists()
-        apps.append({**a, "needs": a.get("needs", []), "git": git_of(a["cwd"]), "state": state, "ports": opened, "count": len(mine | ext), "group": group_of(a),
+        apps.append({**a, "needs": a.get("needs", []), "git": git_of(a["cwd"]), "state": state, "ports": opened, "schemes": {n: scheme(n, ports) for n in opened}, "count": len(mine | ext), "group": group_of(a),
                      **mesures.of(mine | ext), "uptime": uptime(mine | ext, procs), "install": install, "manager": pm, "install_failed": inst == "failed",
                      "taken": state in ("stopped", "failed") and a["port"] in ports})
     others = []
@@ -376,7 +421,7 @@ def scan():
         mine = sorted(e["pids"] & procs.keys())
         if n not in owned and n != PORT and mine:
             p = procs[mine[0]]
-            others.append({"port": n, "cmd": " ".join(p["argv"])[:300], "cwd": p["cwd"], "public": e["public"]})
+            others.append({"port": n, "cmd": " ".join(p["argv"])[:300], "cwd": p["cwd"], "public": e["public"], "scheme": scheme(n, ports)})
     names = cfg.get("services", [])
     services = [{"name": n, "active": s.get("ActiveState") == "active", "desc": s.get("Description", ""), **service_port(n, ports)}
                 for n, s in units([f"{x}.service" for x in names], user=False).items() if s.get("LoadState") == "loaded"]
@@ -443,6 +488,23 @@ def mark(app):
     return MARQUES / f"{PREFIX}{app['id']}.arret"
 
 
+def check_command(app):
+    """Dit clairement ce qui manque, au lieu d'un échec expliqué seulement dans le journal."""
+    word = re.match(r"\s*(?:\w+=\S*\s+)*([\w./~+-]+)(?=\s|$)", app["cmd"])
+    if not word or word.group(1).startswith("~"):
+        return  # forme plus complexe : bash s'en charge
+    word = word.group(1)
+    r = subprocess.run(["/bin/bash", "-c", 'type -- "$1"', "bash", word], cwd=app["cwd"], env={**os.environ, "PATH": LOGIN_PATH},
+                       capture_output=True, timeout=10)
+    if r.returncode:
+        help = f" Pour l'installer : npm install -g {word}" if word in ("pnpm", "yarn", "bun") else ""
+        raise Erreur(f"« {word} » est introuvable.{help or ' Installe-le ou corrige la commande.'}")
+    folder = Path(app["cwd"])
+    if word in ("npm", "pnpm", "yarn", "bun") and re.search(r"\s(run|start|dev)\b", app["cmd"]) and not re.search(r"\s(-C|--dir|--prefix|--cwd)\b", app["cmd"]):
+        if not any((p / "package.json").is_file() for p in (folder, *folder.parents)):
+            raise Erreur(f"Aucun package.json dans {app['cwd']} : ce dossier ne contient pas de projet à lancer.")
+
+
 def start(app):
     if busy_installing(app):
         raise Erreur("Attends la fin de l'installation des dépendances.")
@@ -450,6 +512,7 @@ def start(app):
         raise Erreur(f"Le port {app['port']} est déjà occupé. Arrête d'abord ce qui l'utilise.")
     if not Path(app["cwd"]).is_dir():
         raise Erreur(f"Dossier introuvable : {app['cwd']}")
+    check_command(app)
     run("systemctl", "--user", "reset-failed", install_unit(app["id"]))
     mark(app).unlink(missing_ok=True)
     launch(app, unit(app["id"]), f"Settinger : {app['name']}", app["cmd"], alert=load().get("alerts", True))
@@ -639,7 +702,7 @@ def logs(app_id):
     text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
     url = None
     if app["port"]:
-        found = re.findall(rf"http://(?:127\.0\.0\.1|localhost):{app['port']}/\S*token=\w+", text)
+        found = re.findall(rf"https?://(?:127\.0\.0\.1|localhost):{app['port']}/\S*token=\w+", text)
         url = found[-1] if found else None
     return {"text": text, "url": url}
 

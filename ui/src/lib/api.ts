@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export type AppState = "running" | "external" | "starting" | "failed" | "stopped" | "installing";
 export type Git = { branch: string; changes: number; ahead: number; behind: number };
+/** Vide quand localhost ne répond pas sur ce port. */
+export type Scheme = "http" | "https" | "";
 export type LocalApp = {
-  id: string; name: string; cwd: string; cmd: string; port: number | null; state: AppState; ports: number[];
+  id: string; name: string; cwd: string; cmd: string; port: number | null; state: AppState; ports: number[]; schemes: Record<number, Scheme>;
   count: number; group: string; category: string | null; needs: string[]; git: Git | null; memory: number; cpu: number | null; gpu: Record<string, number>; uptime: number | null; install: boolean; manager: string | null; install_failed: boolean; taken: boolean;
 };
-export type OtherPort = { port: number; cmd: string; cwd: string; public: boolean };
-export type Service = { name: string; active: boolean; desc: string; port: number | null; web: boolean };
+export type OtherPort = { port: number; cmd: string; cwd: string; public: boolean; scheme: Scheme };
+export type Service = { name: string; active: boolean; desc: string; port: number | null; web: boolean; scheme: Scheme };
 /** `usage` est null quand la carte n'est pas mesurable : `note` dit pourquoi. `per_app` : usage connu par programme. */
 export type Gpu = { id: string; name: string; short: string; measured: boolean; per_app: boolean; usage: number | null; note: string | null };
 export type Machine = { mem_total: number; mem_free: number; disk_total: number; disk_free: number; cpu: number | null; gpus: Gpu[]; cores: number };

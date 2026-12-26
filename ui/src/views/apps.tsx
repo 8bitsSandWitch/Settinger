@@ -20,7 +20,7 @@ const FILTERS = [["all", "Toutes"], ["on", "En marche"], ["off", "Arrêtées"]] 
 
 async function openApp(a: LocalApp) {
   const w = window.open("", "_blank");
-  let url = `http://localhost:${mainPort(a)}`;
+  let url = `${a.schemes[mainPort(a)] || "http"}://localhost:${mainPort(a)}`;
   try { url = (await api<{ url: string | null }>(`/api/logs?id=${a.id}`)).url ?? url; } catch { /* adresse simple */ }
   if (w) { w.opener = null; w.location.href = url; }
 }
@@ -214,7 +214,7 @@ function Item({ card, app, gpus, busy, selected, act, select, edit, classify }: 
     <div className="min-w-0 flex-1">
       <button type="button" onClick={select} aria-current={selected || undefined} className="max-w-full text-left font-medium break-words after:absolute after:inset-0">{app.name}</button>
       <p className={cn("text-sm", STATES[app.state].text)}>{STATES[app.state].label}</p>
-      {on && mainPort(app) && <PortLink port={mainPort(app)} open={() => openApp(app)} />}
+      {on && mainPort(app) && <PortLink port={mainPort(app)} scheme={app.schemes[mainPort(app)]} open={() => openApp(app)} />}
       {on && <p className="text-sm text-muted-foreground tabular-nums">CPU {percent(app.cpu)}, {gpus.filter((g) => g.per_app).map((g) => `GPU ${g.short} ${percent(gpuOf(app, g))}, `)}{bytes(app.memory)}</p>}
       {app.git && <p className="flex items-center gap-1.5 text-sm text-muted-foreground"><GitBranch className="size-3.5 shrink-0" aria-hidden /><span className="min-w-0 truncate" title={gitText(app.git)}>{gitText(app.git)}</span></p>}
       <Hints app={app} />

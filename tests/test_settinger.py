@@ -1,5 +1,5 @@
 """Protections du serveur et lecture des GPU. Ne démarre ni n'arrête aucune app."""
-import http.client, json, os, socket, subprocess, sys, tempfile, time, unittest
+import http.client, http.server, json, os, socket, ssl, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -101,9 +101,89 @@ class Categorie(unittest.TestCase):
 
 class Services(unittest.TestCase):
     def test_port_seulement_s_il_est_ouvert(self):
-        self.assertEqual(settinger.service_port("mysql.service", {3306: {}}), {"port": 3306, "web": False})
-        self.assertEqual(settinger.service_port("apache2.service", {3306: {}}), {"port": None, "web": True})
-        self.assertEqual(settinger.service_port("docker.service", {}), {"port": None, "web": False})
+        with mock.patch.object(settinger, "scheme", return_value="http"):
+            self.assertEqual(settinger.service_port("mysql.service", {3306: {}}), {"port": 3306, "web": False, "scheme": ""})
+            self.assertEqual(settinger.service_port("apache2.service", {80: {}}), {"port": 80, "web": True, "scheme": "http"})
+        self.assertEqual(settinger.service_port("apache2.service", {3306: {}}), {"port": None, "web": True, "scheme": ""})
+        self.assertEqual(settinger.service_port("docker.service", {}), {"port": None, "web": False, "scheme": ""})
+
+
+class Adresses(unittest.TestCase):
+    def serve(self, tls):
+        server = http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+        server.handle_error = lambda *a: None
+        if tls:
+            with tempfile.TemporaryDirectory() as d:
+                subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+                                "-keyout", f"{d}/k", "-out", f"{d}/c"], check=True, capture_output=True)
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ctx.load_cert_chain(f"{d}/c", f"{d}/k")
+            server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_port
+
+    def test_http_https_ou_rien(self):
+        with mock.patch.object(http.server.BaseHTTPRequestHandler, "log_message"):
+            self.assertEqual(settinger.probe(self.serve(False)), "http")
+            self.assertEqual(settinger.probe(self.serve(True)), "https")
+        with socket.socket() as s:  # réservé, mais personne n'écoute
+            s.bind(("127.0.0.1", 0))
+            self.assertEqual(settinger.probe(s.getsockname()[1]), "")
+
+    def test_un_seul_essai_par_programme(self):
+        with mock.patch.object(settinger, "schemes", {}), mock.patch.object(settinger, "probe", return_value="https") as probe:
+            for pids in ({1}, {1}, {2}):
+                settinger.scheme(9, {9: {"pids": pids}})
+                time.sleep(0.05)
+            self.assertEqual(probe.call_count, 2)
+            self.assertEqual(settinger.scheme(9, {9: {"pids": {2}}}), "https")
+
+
+class Commandes(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.home = Path(t.name).resolve()
+        p = mock.patch.multiple(settinger, create=True, HOME=self.home, LOGIN_PATH="/usr/bin:/bin")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def tool(self, version, name):
+        f = self.home / f".nvm/versions/node/{version}/bin/{name}"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("#!/bin/sh\n")
+        f.chmod(0o755)
+        return str(f.parent)
+
+    def check(self, cmd):
+        settinger.check_command({"cwd": str(self.home), "cmd": cmd})
+
+    def test_outil_d_une_autre_version_de_node(self):
+        old, new, last = self.tool("v9.1.0", "pnpm"), self.tool("v24.14.1", "pnpm"), self.tool("v24.23.0", "node")
+        with mock.patch.object(settinger.subprocess, "run", return_value=mock.Mock(stdout=f"\n@@{last}:/usr/bin@@\n")):
+            self.assertEqual(settinger.login_path(), f"{last}:/usr/bin:{new}:{old}")
+
+    def test_commande_absente(self):
+        with self.assertRaisesRegex(settinger.Erreur, "npm install -g pnpm"):
+            self.check("pnpm run dev")
+        with self.assertRaisesRegex(settinger.Erreur, "introuvable"):
+            self.check("PORT=3 ./absent.sh")
+
+    def test_projet_absent(self):
+        with mock.patch.object(settinger, "LOGIN_PATH", self.tool("v1.0.0", "pnpm") + ":/usr/bin:/bin"):
+            with self.assertRaisesRegex(settinger.Erreur, "package.json"):
+                self.check("pnpm run dev")
+            (self.home / "package.json").write_text("{}")
+            self.check("pnpm run dev")
+
+    def test_commandes_acceptees(self):
+        (self.home / "start.sh").write_text("#!/bin/sh\n")
+        (self.home / "start.sh").chmod(0o755)
+        for cmd in ("./start.sh", "cd . && ls", "A=1 B=2 bash x.sh", "(ls)", "$HOME/x", "~/x", "source x"):
+            with self.subTest(cmd):
+                self.check(cmd)
 
 
 class Gpu(unittest.TestCase):
