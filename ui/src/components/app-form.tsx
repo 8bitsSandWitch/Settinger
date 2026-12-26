@@ -11,10 +11,11 @@ const FIELDS = [
   { id: "cwd", label: "Dossier", placeholder: "~/Documents/GitHub/mon-projet", required: true },
   { id: "cmd", label: "Commande ou script", placeholder: "pnpm run dev, ./start.sh", required: true },
   { id: "port", label: "Port (facultatif)", placeholder: "3000", required: false },
+  { id: "category", label: "Catégorie (facultatif)", placeholder: "Vide : d'après le dossier", required: false },
 ] as const;
 
 /** `app` : null pour un ajout, undefined quand le formulaire est fermé. */
-export function AppForm({ app, onClose, onSaved }: { app: LocalApp | null | undefined; onClose: () => void; onSaved: () => void }) {
+export function AppForm({ app, categories, onClose, onSaved }: { app: LocalApp | null | undefined; categories: string[]; onClose: () => void; onSaved: () => void }) {
   const [error, setError] = useState("");
   const close = () => { setError(""); onClose(); };
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -40,9 +41,11 @@ export function AppForm({ app, onClose, onSaved }: { app: LocalApp | null | unde
               <Label htmlFor={`f-${f.id}`}>{f.label}</Label>
               <Input id={`f-${f.id}`} name={f.id} placeholder={f.placeholder} required={f.required}
                 type={f.id === "port" ? "number" : "text"} min={1} max={65535}
+                {...(f.id === "category" && { list: "categories", maxLength: 40, autoComplete: "off" })}
                 defaultValue={app ? (f.id === "cwd" ? shortPath(app.cwd) : app[f.id] ?? "") : ""} />
             </div>
           ))}
+          <datalist id="categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
           {error && <p role="alert" className="text-sm text-bad">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={close}>Annuler</Button>

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export type AppState = "running" | "external" | "starting" | "failed" | "stopped" | "installing";
 export type LocalApp = {
   id: string; name: string; cwd: string; cmd: string; port: number | null; state: AppState; ports: number[];
-  count: number; group: string; memory: number; cpu: number | null; gpu: Record<string, number>; uptime: number | null; install: boolean; manager: string | null; install_failed: boolean; taken: boolean;
+  count: number; group: string; category: string | null; memory: number; cpu: number | null; gpu: Record<string, number>; uptime: number | null; install: boolean; manager: string | null; install_failed: boolean; taken: boolean;
 };
 export type OtherPort = { port: number; cmd: string; cwd: string; public: boolean };
 export type Service = { name: string; active: boolean; desc: string };
@@ -12,7 +12,7 @@ export type Gpu = { id: string; name: string; short: string; measured: boolean; 
 export type Machine = { mem_total: number; mem_free: number; disk_total: number; disk_free: number; cpu: number | null; gpus: Gpu[]; cores: number };
 export type Program = { name: string; kind: "app" | "program" | "system"; count: number; cpu: number | null; gpu: Record<string, number>; memory: number };
 export type Resources = { machine: Machine; programs: Program[] };
-export type Status = { apps: LocalApp[]; others: OtherPort[]; services: Service[]; machine: Machine };
+export type Status = { apps: LocalApp[]; categories: string[]; others: OtherPort[]; services: Service[]; machine: Machine };
 export type Pack = { name: string; version: string | null; size: number };
 export type Group = { name: string; packages: Pack[]; installed: boolean; includes: string[] };
 export type Packages = {

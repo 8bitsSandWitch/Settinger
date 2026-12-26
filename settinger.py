@@ -68,6 +68,42 @@ def get_app(app_id):
     raise Erreur("Cette app n'existe plus. Recharge la page.")
 
 
+def category_name(value):
+    """None : catégorie automatique, d'après le dossier."""
+    name = " ".join(str(value or "").split())
+    if len(name) > 40:
+        raise Erreur("Le nom de la catégorie est limité à 40 caractères.")
+    return name or None
+
+
+def category_action(d):
+    act = d.get("action")
+    with config_lock:
+        cfg = load()
+        if act == "move":
+            name = category_name(d.get("name"))
+            app = next((a for a in cfg["apps"] if a["id"] == d.get("id")), None)
+            if not app:
+                raise Erreur("Cette app n'existe plus. Recharge la page.")
+            app["category"] = name
+        elif act == "rename":
+            old, new = d.get("from"), category_name(d.get("name"))
+            if not new:
+                raise Erreur("Donne un nom à la catégorie.")
+            for a in cfg["apps"]:
+                if group_of(a) == old:
+                    a["category"] = new
+            cfg["categories"] = list(dict.fromkeys(new if c == old else c for c in cfg.get("categories", [])))
+        elif act == "order":
+            names = d.get("names")
+            if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+                raise Erreur("Ordre illisible.")
+            cfg["categories"] = list(dict.fromkeys(names))
+        else:
+            raise Erreur("Action inconnue.")
+        save(cfg)
+
+
 def save_app(d):
     name, cwd, cmd = (str(d.get(k) or "").strip() for k in ("name", "cwd", "cmd"))
     if not name or not cmd:
@@ -84,7 +120,7 @@ def save_app(d):
         if not 1 <= port <= 65535:
             raise Erreur("Le port doit être compris entre 1 et 65535.")
     app = {"id": d.get("id") or uuid.uuid4().hex[:8], "name": name,
-           "cwd": str(folder.resolve()), "cmd": cmd, "port": port}
+           "cwd": str(folder.resolve()), "cmd": cmd, "port": port, "category": category_name(d.get("category"))}
     with config_lock:
         cfg = load()
         ids = [a["id"] for a in cfg["apps"]]
@@ -170,11 +206,13 @@ def uptime(pids, procs):
     return int(now - min(int(procs[p]["start"]) for p in pids) / TICKS)
 
 
-def group_of(cwd):
-    """Dossier de projet : ~/Documents/GitHub/<groupe>/..."""
-    base = str(HOME / "Documents/GitHub")
-    path = Path(cwd)
-    return path.relative_to(base).parts[0] if inside(cwd, base) and cwd != base else path.name
+def group_of(app):
+    """Catégorie choisie, sinon ~/Documents/GitHub/<catégorie>/..., sinon le dossier qui contient le projet."""
+    if app.get("category"):
+        return app["category"]
+    path, base = Path(app["cwd"]), HOME / "Documents/GitHub"
+    parts = path.relative_to(base).parts if path.is_relative_to(base) else ()
+    return parts[0] if len(parts) > 1 else path.parent.name or path.name
 
 
 def machine():
@@ -292,7 +330,7 @@ def scan():
             state = "failed" if s == "failed" else "stopped"
         pm = manager(a)
         install = bool(pm) and not (Path(a["cwd"]) / "node_modules").exists()
-        apps.append({**a, "state": state, "ports": opened, "count": len(mine | ext), "group": group_of(a["cwd"]),
+        apps.append({**a, "state": state, "ports": opened, "count": len(mine | ext), "group": group_of(a),
                      **mesures.of(mine | ext), "uptime": uptime(mine | ext, procs), "install": install, "manager": pm, "install_failed": inst == "failed",
                      "taken": state in ("stopped", "failed") and a["port"] in ports})
     others = []
@@ -304,7 +342,7 @@ def scan():
     names = cfg.get("services", [])
     services = [{"name": n, "active": s.get("ActiveState") == "active", "desc": s.get("Description", "")}
                 for n, s in units([f"{x}.service" for x in names], user=False).items() if s.get("LoadState") == "loaded"]
-    return {"apps": apps, "others": others, "services": services, "machine": machine()}, pids
+    return {"apps": apps, "categories": cfg.get("categories", []), "others": others, "services": services, "machine": machine()}, pids
 
 
 def status():
@@ -561,7 +599,7 @@ def work(root, steps):
 # ---------- HTTP ----------
 GET = {"/api/status": lambda q: status(), "/api/resources": lambda q: resources(), "/api/packages": lambda q: packages(),
        "/api/logs": lambda q: logs(q.get("id", [""])[0])}
-POST = {"/api/app": app_action, "/api/app/save": save_app, "/api/port/stop": stop_port,
+POST = {"/api/app": app_action, "/api/app/save": save_app, "/api/category": category_action, "/api/port/stop": stop_port,
         "/api/service": service_action, "/api/packages": package_job}
 
 

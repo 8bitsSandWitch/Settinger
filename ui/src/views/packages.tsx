@@ -1,13 +1,12 @@
 import { LoaderCircle, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { AddPackage } from "@/components/add-package";
 import { useConfirm } from "@/components/confirm";
 import { Log } from "@/components/log";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, bytes, shortPath, usePoll, type Group, type Pack, type Packages } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { PageTitle } from "./system";
@@ -34,8 +33,7 @@ export function PackagesView() {
   if (p) last.current = p;
   const d = p ?? last.current;
   const [choice, setChoice] = useState<Set<string> | null>(null);
-  const [name, setName] = useState("");
-  const [target, setTarget] = useState("socle");
+  const [adding, setAdding] = useState(false);
   const confirm = useConfirm();
   const running = d?.job.running ?? false;
   const was = useRef(false);
@@ -57,9 +55,8 @@ export function PackagesView() {
   const plus = [...wanted].filter((x) => !before.has(x)), minus = [...before].filter((x) => !wanted.has(x));
   const changed = plus.length + minus.length > 0;
 
-  async function job(body: object) {
-    try { await api("/api/packages", body); was.current = true; await refresh(); } catch (e) { toast.error((e as Error).message); }
-  }
+  const send = async (body: object) => { await api("/api/packages", body); was.current = true; await refresh(); window.scrollTo({ top: 0 }); };
+  const job = (body: object) => send(body).catch((e: Error) => toast.error(e.message));
   const list = (items: Pack[], group: string) => (
     <ul className="mt-3 flex flex-wrap gap-2">
       {items.map((i) => (
@@ -79,10 +76,20 @@ export function PackagesView() {
 
   return (
     <>
-      <PageTitle title="Packages des TP">
+      <PageTitle title="Packages des TP" action={<Button disabled={running} onClick={() => setAdding(true)}><Plus />Ajouter un package</Button>}>
         {d.total} packages installés dans {shortPath(d.project)}, soit {bytes(d.size)}. Il reste {bytes(d.free)} sur le disque.
       </PageTitle>
       {d.free < 1.5e9 && <p className="mb-4 rounded-lg border border-gold p-3 text-sm text-gold">Moins de 1,5 Go libre : décoche un groupe avant d'en ajouter un gros.</p>}
+
+      {d.job.title && (
+        <details open={running || !d.job.ok} className="mb-4 rounded-xl border bg-card p-4" aria-live="polite">
+          <summary className="cursor-pointer font-medium">
+            {running && <LoaderCircle className="mr-2 inline size-4 animate-spin text-gold" aria-hidden />}
+            {d.job.title}{running ? " en cours" : d.job.ok ? " : terminé" : " : échec"}
+          </summary>
+          <Log text={d.job.log} className="mt-3 h-64" />
+        </details>
+      )}
 
       <section className="mb-4 rounded-xl border bg-card p-4">
         <h2 className="font-medium">Socle</h2>
@@ -118,27 +125,7 @@ export function PackagesView() {
         </div>
       )}
 
-      <form className="mt-8 flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); job({ action: "add", name, group: target === "socle" ? "" : target }); setName(""); }}>
-        <div className="grid min-w-48 flex-1 gap-2"><Label htmlFor="pack">Ajouter un package</Label><Input id="pack" required placeholder="plotly" value={name} onChange={(e) => setName(e.target.value)} /></div>
-        <div className="grid gap-2">
-          <Label htmlFor="where">Où</Label>
-          <Select value={target} onValueChange={setTarget}>
-            <SelectTrigger id="where" className="w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>{["socle", ...d.groups.map((g) => g.name)].map((g) => <SelectItem key={g} value={g}>{g}</SelectItem>)}</SelectContent>
-          </Select>
-        </div>
-        <Button type="submit" variant="outline" disabled={running}><Plus />Ajouter</Button>
-      </form>
-
-      {d.job.title && (
-        <section className="mt-8" aria-live="polite">
-          <h2 className="mb-2 flex items-center gap-2 font-medium">
-            {running && <LoaderCircle className="size-4 animate-spin text-gold" aria-hidden />}
-            {d.job.title}{running ? " en cours" : d.job.ok ? " : terminé" : " : échec"}
-          </h2>
-          <Log text={d.job.log} className="h-64" />
-        </section>
-      )}
+      <AddPackage open={adding} onClose={() => setAdding(false)} groups={d.groups.map((g) => g.name)} add={(name, group) => send({ action: "add", name, group })} />
     </>
   );
 }

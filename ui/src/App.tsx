@@ -1,11 +1,13 @@
-import { Boxes, Gauge, LayoutGrid, Moon, Network, Server, Sun, type LucideIcon } from "lucide-react";
+import { Boxes, Gauge, LayoutGrid, Moon, Network, PanelLeftClose, PanelLeftOpen, Server, Sun, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Toaster, toast } from "sonner";
 import type { Act } from "@/components/app-detail";
 import { ConfirmProvider, useConfirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
 import { Meter } from "@/components/meter";
+import { Progress } from "@/components/ui/progress";
 import { api, bytes, isOn, percent, usePoll, type Machine, type Status } from "@/lib/api";
+import { useSaved } from "@/lib/use-saved";
 import { cn } from "@/lib/utils";
 import { AppsView } from "@/views/apps";
 import { ResourcesView } from "@/views/resources";
@@ -35,6 +37,8 @@ function Shell({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   const { data: status, error, refresh } = usePoll<Status>("/api/status", 2500);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const confirm = useConfirm();
+  const [sidebar, setSidebar] = useSaved("sidebar", ["wide", "icons"]);
+  const slim = sidebar === "icons";
 
   useEffect(() => {
     const f = () => { setPage(readPage()); window.scrollTo(0, 0); };
@@ -65,25 +69,30 @@ function Shell({ dark, toggle }: { dark: boolean; toggle: () => void }) {
 
   const counts: Partial<Record<Page, number>> = status ? { apps: status.apps.filter(isOn).length, services: status.services.filter((s) => s.active).length, ports: status.others.length } : {};
   const nav = (mobile: boolean) => PAGES.map(([id, label, Icon]) => (
-    <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined}
-      className={cn("flex items-center rounded-lg transition-colors", mobile ? "flex-1 flex-col gap-0.5 py-2 text-xs" : "gap-3 px-3 py-2",
+    <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined} title={!mobile && slim ? label : undefined}
+      className={cn("relative flex items-center rounded-lg transition-colors", mobile ? "flex-1 flex-col gap-0.5 py-2 text-xs" : slim ? "h-10 justify-center" : "gap-3 px-3 py-2",
         page === id ? (mobile ? "text-gold" : "bg-plum font-medium") : "text-muted-foreground hover:text-foreground", !mobile && page !== id && "hover:bg-muted")}>
       <Icon className={cn("size-[18px]", page === id && "text-gold")} aria-hidden />
-      <span className={mobile ? "" : "flex-1"}>{label}</span>
-      {!mobile && counts[id] ? <span className="text-sm tabular-nums" title="Actifs">{counts[id]}</span> : null}
+      <span className={mobile ? "" : slim ? "sr-only" : "flex-1"}>{label}</span>
+      {!mobile && counts[id] ? <span className={cn("tabular-nums", slim ? "absolute top-0.5 right-1 text-[11px]" : "text-sm")} title="Actifs">{counts[id]}</span> : null}
     </a>
   ));
   const theme = <Button variant="ghost" size="icon" onClick={toggle} aria-label={dark ? "Passer au thème clair" : "Passer au thème sombre"}>{dark ? <Sun /> : <Moon />}</Button>;
-  const logo = <a href="#apps" className="flex items-center gap-2.5 font-display text-xl font-bold"><img src="/favicon.svg" alt="" className="size-8" />Settinger</a>;
+  const logo = (mini: boolean) => <a href="#apps" className="flex items-center gap-2.5 font-display text-xl font-bold"><img src="/favicon.svg" alt="" className="size-8" /><span className={mini ? "sr-only" : ""}>Settinger</span></a>;
+  const fold = slim ? "Agrandir le menu" : "Réduire le menu";
 
   return (
-    <div className="min-h-dvh md:pl-60">
-      <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col gap-6 border-r bg-card p-4 md:flex">
-        <div className="flex items-center justify-between pl-1">{logo}{theme}</div>
+    <div className={cn("min-h-dvh transition-[padding] motion-reduce:transition-none", slim ? "md:pl-16" : "md:pl-60")}>
+      <aside className={cn("fixed inset-y-0 left-0 hidden flex-col gap-6 overflow-x-hidden overflow-y-auto border-r bg-card transition-[width] motion-reduce:transition-none md:flex", slim ? "w-16 px-2 py-4" : "w-60 p-4")}>
+        <div className={cn("flex items-center", slim ? "flex-col gap-3" : "pl-1")}>
+          <div className={slim ? "" : "flex-1"}>{logo(slim)}</div>
+          {theme}
+          <Button variant="ghost" size="icon" aria-label={fold} title={fold} aria-expanded={!slim} onClick={() => setSidebar(slim ? "wide" : "icons")}>{slim ? <PanelLeftOpen /> : <PanelLeftClose />}</Button>
+        </div>
         <nav aria-label="Sections" className="grid gap-1">{nav(false)}</nav>
-        {status && <MachinePanel m={status.machine} />}
+        {status && <MachinePanel m={status.machine} slim={slim} />}
       </aside>
-      <header className="flex items-center justify-between border-b bg-card px-4 py-2 md:hidden">{logo}{theme}</header>
+      <header className="flex items-center justify-between border-b bg-card px-4 py-2 md:hidden">{logo(false)}{theme}</header>
       <main className="mx-auto max-w-[1360px] p-4 pb-28 md:p-6">
         {error && <p role="alert" className="mb-4 rounded-lg border border-bad p-3 text-bad">{error}</p>}
         {page === "packages" ? <PackagesView /> : page === "resources" ? <ResourcesView /> : !status ? (!error && <p className="text-muted-foreground">Lecture de l'état des apps…</p>)
@@ -96,13 +105,26 @@ function Shell({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   );
 }
 
-function MachinePanel({ m }: { m: Machine }) {
+function MachinePanel({ m, slim }: { m: Machine; slim: boolean }) {
   const rows: [string, number | null, string][] = [
     ["Processeur", m.cpu, percent(m.cpu)],
     ...m.gpus.map((g): [string, number | null, string] => [`GPU ${g.short}`, g.usage, g.measured ? percent(g.usage) : g.note?.startsWith("Inactive") ? "inactive" : "non mesurée"]),
     ["Mémoire", (1 - m.mem_free / m.mem_total) * 100, `${bytes(m.mem_free)} libres`],
     ["Disque", (1 - m.disk_free / m.disk_total) * 100, `${bytes(m.disk_free)} libres`],
   ];
+  if (slim) {
+    const short: Record<string, string> = { Processeur: "CPU", "Mémoire": "RAM" };
+    return (
+      <a href="#resources" aria-label="Voir les ressources" className="mt-auto grid gap-3 rounded-lg px-0.5 py-1.5 text-center text-[11px] text-muted-foreground hover:bg-muted">
+        {rows.filter(([, value]) => value != null).map(([label, value, text]) => (
+          <span key={label} title={`${label} : ${text}`} className="grid gap-1">
+            <span className="truncate">{short[label] ?? label.replace(/^GPU .*/, "GPU")}</span>
+            <Progress value={Math.round(value!)} aria-label={`${label} : ${text}`} className={cn("h-1", value! >= 89.5 && "[&>[data-slot=progress-indicator]]:bg-destructive")} />
+          </span>
+        ))}
+      </a>
+    );
+  }
   return (
     <a href="#resources" aria-label="Voir les ressources" className="mt-auto grid gap-4 rounded-lg p-2 text-sm hover:bg-muted">
       {rows.map(([label, value, text]) => <Meter key={label} label={label} value={value} text={text} />)}

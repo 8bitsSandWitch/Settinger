@@ -1,4 +1,4 @@
-import { Download, ExternalLink, Pencil, Play, RotateCw, Square, Trash2 } from "lucide-react";
+import { Download, ExternalLink, Pencil, Play, RotateCw, Square, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { bytes, duration, gpuOf, isOn, percent, shortPath, usePoll, type Gpu, type LocalApp } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -7,8 +7,8 @@ import { Plate, STATES } from "./plate";
 
 export type Act = (app: LocalApp, action: "start" | "stop" | "restart" | "delete" | "install") => void;
 
-export function AppDetail({ app, gpus, busy, act, open, edit }: {
-  app: LocalApp; gpus: Gpu[]; busy: boolean; act: Act; open: (a: LocalApp) => void; edit: (a: LocalApp) => void;
+export function AppDetail({ app, gpus, busy, act, open, edit, close }: {
+  app: LocalApp; gpus: Gpu[]; busy: boolean; act: Act; open: (a: LocalApp) => void; edit: (a: LocalApp) => void; close?: () => void;
 }) {
   const { data, error } = usePoll<{ text: string }>(`/api/logs?id=${app.id}`, 2000);
   const on = isOn(app);
@@ -16,10 +16,11 @@ export function AppDetail({ app, gpus, busy, act, open, edit }: {
     <div className="flex h-full min-h-0 flex-col gap-4 p-5">
       <div className="flex items-center gap-3 pr-8 xl:pr-0">
         <Plate port={app.port ?? app.ports[0]} state={app.state} />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <h2 className="text-lg leading-tight font-bold break-words">{app.name}</h2>
           <p className={cn("text-sm", STATES[app.state].text)}>{STATES[app.state].label}</p>
         </div>
+        {close && <Button size="icon-sm" variant="ghost" className="self-start" aria-label="Fermer la fiche" title="Fermer la fiche" onClick={close}><X /></Button>}
       </div>
       <div className="flex flex-wrap gap-2">
         {app.state === "installing" ? (

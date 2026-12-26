@@ -12,6 +12,7 @@
 ## Ce qu'on peut faire
 
 - **Apps :** démarrer, relancer, arrêter, lire le journal, installer les dépendances.
+- **Rangement :** catégories à renommer, ordonner et remplir comme on veut, affichage en liste ou en cartes.
 - **Services et ports :** MySQL, PostgreSQL, Docker… et ce qui occupe chaque port.
 - **Ressources :** processeur, mémoire et chaque GPU, au total et par programme.
 - **Packages :** installer et désinstaller par groupes les packages Python d'un projet `uv`.
@@ -64,7 +65,9 @@ Node.js n'est pas nécessaire : l'interface compilée est dans `dist/`.
 - `services` : services système affichés. Seuls ceux-là peuvent être pilotés.
 - `apps` : à remplir depuis la page, avec « Ajouter une app ».
 
-Les projets placés dans `~/Documents/GitHub/<projet>` sont regroupés par projet.
+- `categories` : ordre des catégories, réglé depuis la page.
+
+Sans catégorie choisie, une app est rangée d'après son dossier : `~/Documents/GitHub/<catégorie>/<projet>`, sinon le dossier qui contient le projet.
 
 Pour désinstaller :
 

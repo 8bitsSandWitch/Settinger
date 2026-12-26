@@ -6,6 +6,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import mesures
+import settinger
 
 
 class Serveur(unittest.TestCase):
@@ -68,6 +69,34 @@ class Serveur(unittest.TestCase):
         self.assertEqual(self.ask("POST", "/api/app/save", app, X_Settinger="1")[0], 400)
         self.assertEqual(self.ask("POST", "/api/app/save", {**app, "port": 3000}, X_Settinger="1")[0], 200)
         self.assertEqual(json.loads(self.config.read_text())["apps"][0]["name"], "essai")
+
+
+    def test_categories(self):
+        def ask(url, **d):
+            return self.ask("POST", url, d, X_Settinger="1")[0]
+        self.assertEqual(ask("/api/app/save", name="rangée", cwd=self.tmp.name, cmd="true", category="  Perso  "), 200)
+        app = next(a for a in json.loads(self.config.read_text())["apps"] if a["name"] == "rangée")
+        self.assertEqual(app["category"], "Perso")
+        self.assertEqual(ask("/api/category", action="order", names=["Perso", "Autre"]), 200)
+        self.assertEqual(ask("/api/category", action="rename", **{"from": "Perso"}, name="Client"), 200)
+        cfg = json.loads(self.config.read_text())
+        self.assertEqual(cfg["categories"], ["Client", "Autre"])
+        self.assertEqual(next(a for a in cfg["apps"] if a["id"] == app["id"])["category"], "Client")
+        self.assertEqual(ask("/api/category", action="move", id=app["id"], name=""), 200)
+        self.assertIsNone(next(a for a in json.loads(self.config.read_text())["apps"] if a["id"] == app["id"])["category"])
+        self.assertEqual(ask("/api/category", action="rename", **{"from": "x"}, name=" "), 400)
+        self.assertEqual(ask("/api/category", action="move", id="absente", name="x"), 400)
+
+
+class Categorie(unittest.TestCase):
+    def test_automatique(self):
+        base = settinger.HOME / "Documents/GitHub"
+        for cwd, attendu in ((base / "Client/projet/api", "Client"), (base / "Client/projet", "Client"),
+                             (base / "projet", "GitHub"), (Path("/srv/sites/blog"), "sites")):
+            self.assertEqual(settinger.group_of({"cwd": str(cwd)}), attendu)
+
+    def test_choisie(self):
+        self.assertEqual(settinger.group_of({"cwd": "/srv/x", "category": "Perso"}), "Perso")
 
 
 class Gpu(unittest.TestCase):

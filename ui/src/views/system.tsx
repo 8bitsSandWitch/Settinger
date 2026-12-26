@@ -8,11 +8,14 @@ import { cn } from "@/lib/utils";
 
 export type Run = (key: string, pending: string, url: string, body: object, done: string) => void;
 
-export function PageTitle({ title, children }: { title: string; children?: React.ReactNode }) {
+export function PageTitle({ title, action, children }: { title: string; action?: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <div className="mb-6">
-      <h1 className="font-display text-3xl font-bold lining-nums">{title}</h1>
-      <p className="mt-1 max-w-[70ch] text-muted-foreground">{children}</p>
+    <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+      <div>
+        <h1 className="font-display text-3xl font-bold lining-nums">{title}</h1>
+        <p className="mt-1 max-w-[70ch] text-muted-foreground">{children}</p>
+      </div>
+      {action}
     </div>
   );
 }
