@@ -32,6 +32,12 @@ def lire_toml(path):
         return {}
 
 
+def git(folder, *args):
+    """Lit un dépôt sans verrou et sans lancer le programme fsmonitor qu'il pourrait imposer."""
+    return subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(folder), *args],
+                          capture_output=True, text=True, errors="replace", timeout=20)
+
+
 # ---------- dossiers qu'on peut recréer ----------
 def nature(d):
     """Ce que contient un dossier supprimable, ou None si ce n'en est pas un."""
@@ -64,7 +70,7 @@ def recreable(d):
     if (d / "pyvenv.cfg").exists() and not (list(d.parent.glob("requirements*.txt")) or (d.parent / "pyproject.toml").exists()):
         return "aucun requirements.txt ni pyproject.toml ne permet de le recréer"
     try:
-        r = subprocess.run(["git", "-C", str(d.parent), "ls-files", "--", d.name], capture_output=True, text=True, timeout=20)
+        r = git(d.parent, "ls-files", "--", d.name)
     except (OSError, subprocess.TimeoutExpired):
         return "git ne répond pas"
     if r.stdout.strip():
@@ -278,9 +284,12 @@ def detecter(folder):
 def etat_git(folder):
     """{"branch", "changes", "ahead", "behind"}, ou None hors d'un dépôt."""
     try:
-        # sans verrou ni programme lancé par le dépôt : ne gêne pas un git ouvert ailleurs
-        r = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(folder), "status",
-                            "--porcelain=v2", "--branch", "--", "."], capture_output=True, text=True, timeout=15)
+        # « git status » lance les filtres définis par le dépôt lui-même : dans ce cas, on ne le lit pas.
+        # Ceux de l'utilisateur (Git LFS, par exemple) sont dans sa propre configuration et restent permis.
+        conf = git(folder, "config", "--show-scope", "--name-only", "--list")
+        if conf.returncode or re.search(r"^(local|worktree)\s+filter\..*\.(clean|process)$", conf.stdout, re.M | re.I):
+            return None
+        r = git(folder, "status", "--porcelain=v2", "--branch", "--ignore-submodules=dirty", "--", ".")
     except (OSError, subprocess.TimeoutExpired):
         return None
     if r.returncode:

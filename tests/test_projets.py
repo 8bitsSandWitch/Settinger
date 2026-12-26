@@ -73,6 +73,40 @@ class Recreable(Base):
         self.assertIn("git", projets.recreable(self.root / "p/node_modules"))
 
 
+class DepotPiege(Base):
+    """Lire un dépôt ne doit jamais lancer un programme choisi par ce dépôt."""
+    def setUp(self):
+        super().setUp()
+        self.repo, self.trace = self.root / "p", self.root / "trace"
+        self.put("p/package.json", "{}")
+        self.put("p/node_modules/x", "1")
+        self.put("p/a.txt", "1")
+        self.git("init", "-q", "-b", "main")
+        self.git("add", "a.txt")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", self.repo, *args], check=True)
+
+    def test_depot_normal(self):
+        self.assertEqual(projets.etat_git(self.repo)["branch"], "main")
+
+    def test_fsmonitor(self):
+        self.git("config", "core.fsmonitor", f"touch {self.trace};:")
+        self.assertIsNotNone(projets.etat_git(self.repo))
+        projets.recreable(self.repo / "node_modules")
+        self.assertFalse(self.trace.exists())
+
+    def test_filtre(self):
+        for key in ("clean", "process"):
+            with self.subTest(key):
+                self.git("config", f"filter.x.{key}", f"touch {self.trace}; cat")
+                self.put("p/.gitattributes", "* filter=x")
+                self.put("p/a.txt", "22")
+                self.assertIsNone(projets.etat_git(self.repo))
+                self.assertFalse(self.trace.exists())
+                self.git("config", "--unset", f"filter.x.{key}")
+
+
 class Nettoyage(Base):
     def setUp(self):
         super().setUp()
