@@ -78,7 +78,7 @@ function Shell({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       title: `Installer les dépendances de ${app.name} ?`, action: verb, run: go,
       text: `Settinger lance « ${app.manager} install » dans le projet. Il reste ${bytes(status?.machine.disk_free ?? 0)} sur le disque, et un projet web en prend souvent plusieurs centaines de Mo.`,
     });
-    else if (action === "delete") confirm({ title: `Retirer ${app.name} de la liste ?`, text: "Les fichiers du projet ne sont pas touchés.", action: verb, run: go });
+    else if (action === "delete") confirm({ title: `Retirer ${app.name} de la liste ?`, text: app.tunnel ? "Le serveur n'est pas touché." : "Les fichiers du projet ne sont pas touchés.", action: verb, run: go });
     else if (app.state === "external" && action !== "start") confirm({ title: `${verb} ${app.name} ?`, text: `Elle a été lancée hors de Settinger. Ses ${app.count} processus seront arrêtés (ports ${app.ports.join(", ")}).`, action: verb, run: go });
     else if (action === "start" && app.needs.length) api("/api/app", { id: app.id, action }).then(refresh).catch((e: Error) => toast.error(e.message));
     else go();
@@ -112,7 +112,7 @@ function Shell({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       <header className="flex items-center justify-between border-b bg-card px-4 py-2 md:hidden">{logo(false)}{theme}</header>
       <main className="mx-auto max-w-[1360px] p-4 pb-28 md:p-6">
         {error && <p role="alert" className="mb-4 rounded-lg border border-bad p-3 text-bad">{error}</p>}
-        {page === "packages" ? <PackagesView path={path} /> : page === "docker" ? <DockerView /> : page === "env" ? <EnvView /> : page === "access" ? <AccessView /> : page === "resources" ? <ResourcesView /> : !status ? (!error && <p className="text-muted-foreground">Lecture de l'état des apps…</p>)
+        {page === "packages" ? <PackagesView path={path} /> : page === "docker" ? <DockerView /> : page === "env" ? <EnvView /> : page === "access" ? <AccessView status={status} busy={busy} act={act} reload={refresh} /> : page === "resources" ? <ResourcesView /> : !status ? (!error && <p className="text-muted-foreground">Lecture de l'état des apps…</p>)
           : page === "services" ? <ServicesView services={status.services} busy={busy} run={run} />
           : page === "ports" ? <PortsView others={status.others} busy={busy} run={run} />
           : <AppsView status={status} busy={busy} act={act} refresh={refresh} />}

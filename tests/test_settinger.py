@@ -99,6 +99,27 @@ class Categorie(unittest.TestCase):
         self.assertEqual(settinger.group_of({"cwd": "/srv/x", "category": "Perso"}), "Perso")
 
 
+class Tunnel(unittest.TestCase):
+    APP = {"id": "t", "cwd": str(Path.home()), "cmd": "exec ssh", "port": 5433, "tunnel": {"alias": "a", "host": "localhost", "remote": 5432}}
+
+    def test_ne_prend_pas_un_autre_programme(self):
+        me = os.getpid()
+        procs = {me: {"ppid": 1, "cwd": str(Path.home()), "argv": ["x"], "cgroup": ""}}
+        self.assertEqual(settinger.external(self.APP, {5433: {"pids": {me}}}, procs), set())
+        self.assertIsNone(settinger.manager(self.APP))
+        self.assertEqual(settinger.group_of(self.APP), "Tunnels SSH")
+
+    def test_explication_lue_une_fois(self):
+        text = "Started a.\nPermission denied\nx\nStarted b.\nHost key verification failed.\n"
+        with mock.patch.object(settinger, "logs", return_value={"text": text}) as logs, mock.patch.object(settinger, "reasons", {}):
+            for _ in range(3):
+                info = settinger.tunnel_info(self.APP, "failed")
+            self.assertEqual(logs.call_count, 1)
+            self.assertIn("jamais vu", info["why"])
+            self.assertFalse(info["web"])
+            self.assertIsNone(settinger.tunnel_info(self.APP, "running")["why"])
+
+
 class Services(unittest.TestCase):
     def test_port_seulement_s_il_est_ouvert(self):
         with mock.patch.object(settinger, "scheme", return_value="http"):

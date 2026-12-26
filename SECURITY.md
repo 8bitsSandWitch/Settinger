@@ -21,7 +21,8 @@ Projet personnel : les réponses se font selon disponibilité. Seule la dernièr
 - Aucune donnée envoyée à l'extérieur, aucune mesure d'audience. Seuls l'installation de packages et le test d'un serveur SSH, à la demande, utilisent le réseau.
 - Clés SSH : le contenu d'une clé privée n'est jamais lu ni affiché. La phrase secrète d'une nouvelle clé n'est ni gardée ni visible dans la liste des processus.
 - `~/.ssh/config` : champs contrôlés, nouveau fichier validé par `ssh` avant remplacement, ancien fichier copié dans `~/.ssh/settinger-sauvegardes` (20 dernières versions).
-- Le test d'une connexion n'accepte jamais un serveur inconnu.
+- Le test d'une connexion et les tunnels n'acceptent jamais un serveur inconnu.
+- Un tunnel SSH n'écoute que sur `127.0.0.1`. Tant qu'il est ouvert, tout programme de ce PC peut l'utiliser.
 - Fichiers `.env` : le serveur n'envoie à la page que le nom des variables et leur état, jamais une valeur.
 - Docker : les variables d'environnement des conteneurs ne sont pas lues. Un volume n'est jamais supprimé, une image utilisée non plus.
 

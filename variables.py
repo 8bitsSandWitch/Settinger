@@ -44,6 +44,13 @@ def modele_de(name, names):
         next((n for n in models if MODELE.sub("", n) in (".env", "env")), None) or (models[0] if len(models) == 1 else None)
 
 
+def fichiers(folder):
+    try:
+        return sorted(e.name for e in os.scandir(folder) if FICHIER.fullmatch(e.name) and e.is_file())
+    except OSError:
+        return []
+
+
 def dossiers(roots):
     """{dossier: [fichiers .env]}"""
     out = {}

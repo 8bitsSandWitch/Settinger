@@ -1,40 +1,40 @@
-import { Copy, KeyRound, LoaderCircle, MoreHorizontal, Pencil, Plus, PlugZap, SquareTerminal, Trash2, TriangleAlert, UserRound } from "lucide-react";
+import { Copy, KeyRound, LoaderCircle, MoreHorizontal, Pencil, Play, Plus, PlugZap, Square, SquareTerminal, Trash2, TriangleAlert, UserRound } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { PortCopy, PortLink } from "@/components/address";
+import type { Act } from "@/components/app-detail";
 import { useConfirm } from "@/components/confirm";
+import { Choice, Field, FormDialog } from "@/components/form-dialog";
+import { STATES } from "@/components/plate";
+import { TunnelForm } from "@/components/tunnel-form";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { api, shortPath, usePoll, type Access, type Identity, type Repo, type SshHost } from "@/lib/api";
+import { api, isOn, shortPath, usePoll, type Access, type Identity, type LocalApp, type Repo, type SshHost, type Status } from "@/lib/api";
 import { useSaved } from "@/lib/use-saved";
 import { cn } from "@/lib/utils";
 import { PageTitle } from "./system";
 
-const TABS = [["git", "Identités git"], ["keys", "Clés SSH"], ["hosts", "Serveurs"]] as const;
-const NONE = "aucun";
+const TABS = [["git", "Identités git"], ["keys", "Clés SSH"], ["hosts", "Serveurs"], ["tunnels", "Tunnels"]] as const;
 const fail = (e: Error) => toast.error(e.message);
 const copy = (text: string, done: string) => navigator.clipboard.writeText(text).then(() => toast.success(done), () => toast.error("Copie refusée par le navigateur."));
 type Send = (body: object) => Promise<unknown>;
 
-export function AccessView() {
+export function AccessView({ status, busy, act, reload }: { status: Status | null; busy: Set<string>; act: Act; reload: () => Promise<void> }) {
   const { data: d, error, refresh } = usePoll<Access>("/api/access", 8000);
-  const [tab, setTab] = useSaved("access-tab", ["git", "keys", "hosts"]);
+  const [tab, setTab] = useSaved("access-tab", ["git", "keys", "hosts", "tunnels"]);
   if (!d) return <p className={error ? "text-bad" : "text-muted-foreground"}>{error ?? "Lecture des dépôts et des clés…"}</p>;
   const send: Send = async (body) => { const r = await api("/api/access", body); await refresh(); return r; };
   const props = { d, send };
   return (
     <>
       <PageTitle title="Git et SSH">Avec quel compte chaque projet est signé et envoyé, et comment ce PC se connecte à tes serveurs.</PageTitle>
-      <div role="group" aria-label="Rubriques" className="mb-6 flex w-fit rounded-lg bg-muted p-1 text-sm">
+      <div role="group" aria-label="Rubriques" className="mb-6 flex w-fit max-w-full overflow-x-auto whitespace-nowrap rounded-lg bg-muted p-1 text-sm">
         {TABS.map(([id, label]) => (
           <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}
             className={cn("rounded-md px-3 py-1", tab === id ? "bg-card font-medium shadow-sm" : "text-muted-foreground hover:text-foreground")}>{label}</button>
         ))}
       </div>
-      {tab === "git" ? <GitTab {...props} /> : tab === "keys" ? <KeysTab {...props} /> : <HostsTab {...props} />}
+      {tab === "git" ? <GitTab {...props} /> : tab === "keys" ? <KeysTab {...props} /> : tab === "hosts" ? <HostsTab {...props} /> : <TunnelsTab d={d} apps={status?.apps ?? []} busy={busy} act={act} reload={reload} />}
     </>
   );
 }
@@ -150,55 +150,6 @@ function RepoRow({ r, d, send }: { r: Repo; d: Access; send: Send }) {
         )}
       </div>
     </li>
-  );
-}
-
-/** Fenêtre avec formulaire : garde l'erreur du serveur à l'écran. */
-function FormDialog({ open, title, text, action, onClose, submit, children }: {
-  open: boolean; title: string; text: string; action: string; onClose: () => void; submit: (f: Record<string, string>) => Promise<unknown>; children: React.ReactNode;
-}) {
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const close = () => { setError(""); onClose(); };
-  async function go(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setBusy(true);
-    try { await submit(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>); close(); } catch (x) { setError((x as Error).message); }
-    setBusy(false);
-  }
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="max-h-[calc(100dvh-32px)] overflow-y-auto">
-        <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{text}</DialogDescription></DialogHeader>
-        <form onSubmit={go} className="grid gap-4">
-          {children}
-          {error && <p role="alert" className="text-sm text-bad">{error}</p>}
-          <DialogFooter><Button type="button" variant="ghost" onClick={close}>Annuler</Button><Button type="submit" disabled={busy}>{action}</Button></DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function Field({ id, label, note, ...input }: { id: string; label: string; note?: string } & React.ComponentProps<"input">) {
-  return (
-    <div className="grid content-start gap-2">
-      <Label htmlFor={`a-${id}`}>{label}</Label>
-      <Input id={`a-${id}`} name={id} autoComplete="off" spellCheck={false} {...input} />
-      {note && <p className="text-sm text-muted-foreground">{note}</p>}
-    </div>
-  );
-}
-
-function Choice({ id, label, value, set, none, items }: { id: string; label: string; value: string; set: (v: string) => void; none: string; items: [string, string][] }) {
-  return (
-    <div className="grid gap-2">
-      <Label htmlFor={`a-${id}`}>{label}</Label>
-      <Select value={value || NONE} onValueChange={(v) => set(v === NONE ? "" : v)}>
-        <SelectTrigger id={`a-${id}`} className="w-full"><SelectValue /></SelectTrigger>
-        <SelectContent><SelectItem value={NONE}>{none}</SelectItem>{items.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
-      </Select>
-    </div>
   );
 }
 
@@ -333,5 +284,45 @@ function HostForm({ form, keys, onClose, send }: { form: SshHost | "new" | null;
       </div>
       <Choice id="key" label="Clé" value={key} set={setKey} none="Celle par défaut" items={items} />
     </FormDialog>
+  );
+}
+
+/* ---------- tunnels ---------- */
+
+function TunnelsTab({ d, apps, busy, act, reload }: { d: Access; apps: LocalApp[]; busy: Set<string>; act: Act; reload: () => Promise<void> }) {
+  const [form, setForm] = useState<LocalApp | null | undefined>(undefined);
+  const tunnels = apps.filter((a) => a.tunnel), servers = d.hosts.filter((h) => !h.forge);
+  return (
+    <section>
+      <Head title="Tes tunnels" text="Ouvre la base ou le site interne d'un serveur sur ce PC, sans l'exposer sur Internet. Ils sont aussi dans la page Apps.">
+        <Button disabled={!servers.length} onClick={() => setForm(null)}><Plus />Ajouter un tunnel</Button>
+      </Head>
+      {tunnels.length ? (
+        <ul className="divide-y rounded-xl border bg-card">
+          {tunnels.map((a) => {
+            const t = a.tunnel!, on = isOn(a), off = busy.has(a.id);
+            return (
+              <li key={a.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4">
+                <span aria-hidden className={cn("h-9 w-1.5 rounded-full", a.state === "running" ? "bg-primary" : a.state === "failed" ? "bg-destructive" : "bg-muted-foreground/30")} />
+                <div className="min-w-56 flex-1">
+                  <p className="font-medium wrap-anywhere">{a.name}</p>
+                  <p className="text-sm wrap-anywhere text-muted-foreground"><span className={STATES[a.state].text}>{STATES[a.state].label}</span>. Le port {a.port} de ce PC mène à {t.host}:{t.remote}, vu depuis {t.alias}</p>
+                  {a.state === "running" && (t.web ? <PortLink port={a.port!} scheme={a.schemes[a.port!]} /> : <PortCopy port={a.port!} />)}
+                  {t.why && <p className="text-sm text-gold">{t.why}</p>}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {on ? <Button size="sm" variant="outline" disabled={off} aria-label={`Arrêter ${a.name}`} onClick={() => act(a, "stop")}><Square />Arrêter</Button> : <>
+                    <Button size="icon-sm" variant="ghost" aria-label={`Modifier ${a.name}`} title="Modifier" onClick={() => setForm(a)}><Pencil /></Button>
+                    <Button size="icon-sm" variant="ghost" disabled={off} aria-label={`Retirer ${a.name}`} title="Retirer" onClick={() => act(a, "delete")}><Trash2 /></Button>
+                    <Button size="sm" variant="outline" disabled={off} aria-label={`Démarrer ${a.name}`} onClick={() => act(a, "start")}><Play className="text-gold" />Démarrer</Button>
+                  </>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : <Empty>{servers.length ? "Aucun tunnel. Ajoute-en un pour ouvrir une base distante dans ton outil habituel." : "Ajoute d'abord ton serveur dans l'onglet Serveurs."}</Empty>}
+      <TunnelForm app={form} hosts={servers} onClose={() => setForm(undefined)} onSaved={reload} />
+    </section>
   );
 }

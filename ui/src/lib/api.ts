@@ -6,6 +6,8 @@ export type Git = { branch: string; changes: number; ahead: number; behind: numb
 export type Scheme = "http" | "https" | "";
 export type LocalApp = {
   id: string; name: string; cwd: string; cmd: string; port: number | null; state: AppState; ports: number[]; schemes: Record<number, Scheme>;
+  /** `web` : s'ouvre dans un navigateur. `why` : raison du dernier échec. */
+  tunnel: { alias: string; host: string; remote: number; web: boolean; why: string | null } | null;
   count: number; group: string; category: string | null; needs: string[]; git: Git | null; memory: number; cpu: number | null; gpu: Record<string, number>; uptime: number | null; install: boolean; manager: string | null; install_failed: boolean; taken: boolean;
 };
 export type OtherPort = { port: number; cmd: string; cwd: string; public: boolean; scheme: Scheme };
@@ -109,6 +111,7 @@ export function usePoll<T>(url: string | null, ms: number) {
 
 export const isOn = (a: LocalApp) => a.state === "running" || a.state === "external" || a.state === "starting";
 /** Port principal d'une app, s'il est ouvert. */
+export const canOpen = (a: LocalApp) => a.ports.length > 0 && (!a.tunnel || a.tunnel.web);
 export const mainPort = (a: LocalApp) => (a.port && a.ports.includes(a.port) ? a.port : a.ports[0]);
 export const shortPath = (p: string) => p.replace(/^\/home\/[^/]+/, "~");
 export const bytes = (n: number) =>

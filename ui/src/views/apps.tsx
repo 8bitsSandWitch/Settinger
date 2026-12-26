@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Download, GitBranch, LoaderCircle, ExternalLink, Fo
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AppDetail, Hints, type Act } from "@/components/app-detail";
-import { PortLink } from "@/components/address";
+import { PortCopy, PortLink } from "@/components/address";
 import { AppForm } from "@/components/app-form";
 import { useConfirm } from "@/components/confirm";
 import { CategoryDialog, type Naming } from "@/components/category-dialog";
@@ -10,8 +10,9 @@ import { Plate, STATES } from "@/components/plate";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { TunnelForm } from "@/components/tunnel-form";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import { api, bytes, gitText, gpuOf, isOn, mainPort, percent, type Gpu, type LocalApp, type Status } from "@/lib/api";
+import { api, bytes, canOpen, gitText, gpuOf, isOn, mainPort, percent, type Access, type Gpu, type LocalApp, type SshHost, type Status } from "@/lib/api";
 import { useMedia } from "@/lib/use-media";
 import { useSaved } from "@/lib/use-saved";
 import { cn } from "@/lib/utils";
@@ -30,6 +31,11 @@ export function AppsView({ status, busy, act, refresh }: { status: Status; busy:
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
   const [selected, setSelected] = useState<string | null>(null);
   const [form, setForm] = useState<LocalApp | null | undefined>(undefined);
+  const [hosts, setHosts] = useState<SshHost[]>([]);
+  const edit = (a: LocalApp) => {
+    if (!a.tunnel) return setForm(a);
+    api<Access>("/api/access").then((d) => { setHosts(d.hosts.filter((h) => !h.forge)); setForm(a); }).catch((e: Error) => toast.error(e.message));
+  };
   const wide = useMedia("(min-width: 1280px)");
   const [view, setView] = useSaved("view", ["list", "cards"]);
   const [panel, setPanel] = useSaved("panel", ["open", "closed"]);
@@ -81,7 +87,7 @@ export function AppsView({ status, busy, act, refresh }: { status: Status; busy:
     return [...m].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   }, [status.apps, status.categories, query, filter]);
   const current = status.apps.find((a) => a.id === selected) ?? (side ? running[0] ?? status.apps[0] : undefined);
-  const detail = current && <AppDetail key={current.id} app={current} needs={needsOf(current)} gpus={status.machine.gpus} busy={busy.has(current.id)} act={act} open={openApp} edit={setForm} close={wide ? () => setPanel("closed") : undefined} />;
+  const detail = current && <AppDetail key={current.id} app={current} needs={needsOf(current)} gpus={status.machine.gpus} busy={busy.has(current.id)} act={act} open={openApp} edit={edit} close={wide ? () => setPanel("closed") : undefined} />;
   const select = (a: LocalApp) => { setSelected(a.id); setPanel("open"); };
 
   return (
@@ -100,7 +106,7 @@ export function AppsView({ status, busy, act, refresh }: { status: Status; busy:
             <ul className="mt-5 flex flex-wrap gap-3">
               {running.map((a) => (
                 <li key={a.id}>
-                  <button type="button" disabled={!a.ports.length} onClick={() => openApp(a)}
+                  <button type="button" disabled={!canOpen(a)} onClick={() => openApp(a)}
                     className="flex items-center gap-3 rounded-lg bg-black/25 p-1.5 pr-4 text-left transition-colors hover:bg-black/45 disabled:opacity-70">
                     <span className={cn("flex h-12 min-w-20 items-center justify-center rounded-md px-3 text-2xl font-bold tabular-nums", a.state === "starting" ? "border border-dashed border-[#e2bc4a] text-[#e2bc4a]" : "bg-primary text-primary-foreground")}>{a.port ?? a.ports[0] ?? "–"}</span>
                     <span className="font-medium">{a.name}</span>
@@ -161,7 +167,7 @@ export function AppsView({ status, busy, act, refresh }: { status: Status; busy:
             <ul className={view === "list" ? "divide-y overflow-hidden rounded-xl border bg-card" : "grid grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))] gap-3"}>
               {apps.map((a) => (
                 <Item key={a.id} card={view === "cards"} app={a} gpus={status.machine.gpus} busy={busy.has(a.id)} selected={side && current?.id === a.id} act={act}
-                  select={() => select(a)} edit={() => setForm(a)} classify={classify} />
+                  select={() => select(a)} edit={() => edit(a)} classify={classify} />
               ))}
             </ul>
           </section>
@@ -180,7 +186,8 @@ export function AppsView({ status, busy, act, refresh }: { status: Status; busy:
         </Sheet>
       )}
       <CategoryDialog naming={naming} onClose={() => setNaming(null)} />
-      <AppForm app={form} apps={status.apps} services={status.services} categories={order} onClose={() => setForm(undefined)} onSaved={refresh} />
+      <AppForm app={form?.tunnel ? undefined : form} apps={status.apps} services={status.services} categories={order} onClose={() => setForm(undefined)} onSaved={refresh} />
+      <TunnelForm app={form?.tunnel ? form : undefined} hosts={form?.tunnel ? hosts : []} onClose={() => setForm(undefined)} onSaved={async () => refresh()} />
     </div>
   );
 }
@@ -214,6 +221,7 @@ function Item({ card, app, gpus, busy, selected, act, select, edit, classify }: 
     <div className="min-w-0 flex-1">
       <button type="button" onClick={select} aria-current={selected || undefined} className="max-w-full text-left font-medium break-words after:absolute after:inset-0">{app.name}</button>
       <p className={cn("text-sm", STATES[app.state].text)}>{STATES[app.state].label}</p>
+      {on && mainPort(app) && app.tunnel && !app.tunnel.web && <PortCopy port={mainPort(app)} />}
       {on && mainPort(app) && <PortLink port={mainPort(app)} scheme={app.schemes[mainPort(app)]} open={() => openApp(app)} />}
       {on && <p className="text-sm text-muted-foreground tabular-nums">CPU {percent(app.cpu)}, {gpus.filter((g) => g.per_app).map((g) => `GPU ${g.short} ${percent(gpuOf(app, g))}, `)}{bytes(app.memory)}</p>}
       {app.git && <p className="flex items-center gap-1.5 text-sm text-muted-foreground"><GitBranch className="size-3.5 shrink-0" aria-hidden /><span className="min-w-0 truncate" title={gitText(app.git)}>{gitText(app.git)}</span></p>}
@@ -232,7 +240,7 @@ function Item({ card, app, gpus, busy, selected, act, select, edit, classify }: 
     <DropdownMenu>
       <DropdownMenuTrigger asChild><Button size="icon-sm" variant="ghost" aria-label={`Autres actions pour ${app.name}`}><MoreHorizontal /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {on && app.ports.length > 0 && <DropdownMenuItem onSelect={() => openApp(app)}><ExternalLink />Ouvrir</DropdownMenuItem>}
+        {on && canOpen(app) && <DropdownMenuItem onSelect={() => openApp(app)}><ExternalLink />Ouvrir</DropdownMenuItem>}
         {on && <DropdownMenuItem disabled={busy} onSelect={() => act(app, "restart")}><RotateCw />Relancer</DropdownMenuItem>}
         <DropdownMenuItem onSelect={edit}><Pencil />Modifier</DropdownMenuItem>
         <DropdownMenuSub>

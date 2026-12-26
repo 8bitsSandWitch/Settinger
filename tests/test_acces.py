@@ -196,5 +196,31 @@ class Connexion(Base):
                 acces.commande(alias, acces.serveurs(CONFIG))
 
 
+
+class Tunnels(Base):
+    def cmd(self, **d):
+        t, local = acces.verifier_tunnel({"alias": "a", "remote": 5432, "local": 5433, **d}, acces.serveurs(CONFIG))
+        return acces.commande_tunnel(t, local, acces.serveurs(CONFIG))
+
+    def test_commande(self):
+        c = self.cmd()
+        self.assertTrue(c.startswith("exec ssh "))
+        self.assertTrue(c.endswith("-L 127.0.0.1:5433:localhost:5432 a"))
+        for o in ("BatchMode=yes", "StrictHostKeyChecking=yes", "ExitOnForwardFailure=yes"):
+            self.assertIn(o, c)
+        self.assertIn(":base.interne:80 ", self.cmd(host="base.interne", remote="80"))
+
+    def test_refus(self):
+        for bad in ({"alias": "inconnu"}, {"alias": "github-client"}, {"host": "x; touch /tmp/a"}, {"host": "-x"}, {"host": "a:1"}, {"remote": 0},
+                    {"remote": "5432 "}, {"local": 80}, {"local": 70000}, {"local": None}, {"local": "\u0665\u0664\u0663\u0663"}):
+            with self.subTest(bad), self.assertRaises(acces.Refus):
+                self.cmd(**bad)
+
+    def test_explications(self):
+        self.assertIn("occupé", acces.expliquer("bind [127.0.0.1]:5433: Address already in use"))
+        self.assertIn("jamais vu", acces.expliquer("Host key verification failed."))
+        self.assertIsNone(acces.expliquer("autre chose"))
+
+
 if __name__ == "__main__":
     unittest.main()

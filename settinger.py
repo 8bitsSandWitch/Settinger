@@ -160,6 +160,8 @@ def save_app(d):
         cfg = load()
         app["needs"] = check_needs(app, d.get("needs"), cfg)
         ids = [a["id"] for a in cfg["apps"]]
+        if any(a["id"] == app["id"] and a.get("tunnel") for a in cfg["apps"]):
+            raise Erreur("C'est un tunnel : modifie-le dans la page Git et SSH.")
         if app["id"] in ids:
             cfg["apps"][ids.index(app["id"])] = app
         elif d.get("id"):
@@ -167,6 +169,43 @@ def save_app(d):
         else:
             cfg["apps"].append(app)
         save(cfg)
+
+
+def save_tunnel(d):
+    """Un tunnel est une app dont la commande est écrite par Settinger."""
+    name = " ".join(str(d.get("name") or "").split())
+    if not name or len(name) > 80:
+        raise Erreur("Donne un nom au tunnel.")
+    hosts = acces.serveurs(acces.lire_config())
+    tunnel, local = acces.verifier_tunnel(d, hosts)
+    if local == PORT:
+        raise Erreur(f"Le port {local} est celui de Settinger.")
+    new = {"name": name, "cwd": str(HOME), "cmd": acces.commande_tunnel(tunnel, local, hosts), "port": local, "tunnel": tunnel}
+    with config_lock:
+        cfg = load()
+        old = next((a for a in cfg["apps"] if a["id"] == d.get("id") and a.get("tunnel")), None)
+        if old:
+            if units([unit(old["id"])])[unit(old["id"])].get("ActiveState") in ("active", "activating"):
+                raise Erreur("Arrête le tunnel avant de le modifier.")
+            old.update(new)
+        elif d.get("id"):
+            raise Erreur("Ce tunnel n'existe plus. Recharge la page.")
+        else:
+            cfg["apps"].append({"id": uuid.uuid4().hex[:8], **new, "category": None, "needs": []})
+        save(cfg)
+
+
+reasons = {}  # tunnel en échec -> explication, lue une seule fois dans le journal
+
+
+def tunnel_info(app, state):
+    if not app.get("tunnel"):
+        return None
+    if state != "failed":
+        reasons.pop(app["id"], None)
+    elif app["id"] not in reasons:
+        reasons[app["id"]] = acces.expliquer(logs(app["id"])["text"].rpartition("\nStarted ")[2]) or "La connexion a échoué. Le journal dit pourquoi."
+    return {**app["tunnel"], "web": app["tunnel"]["remote"] not in acces.SANS_PAGE, "why": reasons.get(app["id"])}
 
 
 # ---------- processus ----------
@@ -246,6 +285,8 @@ def group_of(app):
     """Catégorie choisie, sinon ~/Documents/GitHub/<catégorie>/..., sinon le dossier qui contient le projet."""
     if app.get("category"):
         return app["category"]
+    if app.get("tunnel"):
+        return "Tunnels SSH"
     path, base = Path(app["cwd"]), HOME / "Documents/GitHub"
     parts = path.relative_to(base).parts if path.is_relative_to(base) else ()
     return parts[0] if len(parts) > 1 else path.parent.name or path.name
@@ -290,7 +331,7 @@ def install_unit(app_id):
 def manager(app):
     """Gestionnaire de packages du projet : celui de la commande, sinon celui du fichier lock."""
     folder = Path(app["cwd"])
-    if not (folder / "package.json").exists():
+    if app.get("tunnel") or not (folder / "package.json").exists():
         return None
     first = app["cmd"].split()[0] if app["cmd"].split() else ""
     if first in ("pnpm", "npm", "yarn", "bun"):
@@ -310,7 +351,8 @@ def units(names, user=True):
 
 def external(app, ports, procs):
     """Racines d'une app lancée hors de Settinger (dans un terminal, par exemple)."""
-    e = ports.get(app["port"]) if app["port"] else None
+    # le dossier d'un tunnel est le dossier personnel : tout programme y ressemblerait
+    e = ports.get(app["port"]) if app["port"] and not app.get("tunnel") else None
     if not e:
         return set()
     return {root_of(p, procs, app["cwd"]) for p in e["pids"]
@@ -415,7 +457,7 @@ def scan():
             state = "failed" if s == "failed" else "stopped"
         pm = manager(a)
         install = bool(pm) and not (Path(a["cwd"]) / "node_modules").exists()
-        apps.append({**a, "needs": a.get("needs", []), "git": git_of(a["cwd"]), "state": state, "ports": opened, "schemes": {n: scheme(n, ports) for n in opened}, "count": len(mine | ext), "group": group_of(a),
+        apps.append({**a, "needs": a.get("needs", []), "git": None if a.get("tunnel") else git_of(a["cwd"]), "tunnel": (tunnel := tunnel_info(a, state)), "state": state, "ports": opened, "schemes": {n: "" if tunnel and not tunnel["web"] else scheme(n, ports) for n in opened}, "count": len(mine | ext), "group": group_of(a),
                      **mesures.of(mine | ext), "uptime": uptime(mine | ext, procs), "install": install, "manager": pm, "install_failed": inst == "failed",
                      "taken": state in ("stopped", "failed") and a["port"] in ports})
     others = []
@@ -514,6 +556,9 @@ def start(app):
         raise Erreur(f"Le port {app['port']} est déjà occupé. Arrête d'abord ce qui l'utilise.")
     if not Path(app["cwd"]).is_dir():
         raise Erreur(f"Dossier introuvable : {app['cwd']}")
+    if app.get("tunnel"):  # réécrite à chaque fois : le serveur a pu être retiré ou renommé
+        app = {**app, "cmd": acces.commande_tunnel(app["tunnel"], app["port"], acces.serveurs(acces.lire_config()))}
+        reasons.pop(app["id"], None)
     check_command(app)
     run("systemctl", "--user", "reset-failed", install_unit(app["id"]))
     mark(app).unlink(missing_ok=True)
@@ -1128,6 +1173,8 @@ def access_action(d):
         acces.enregistrer_serveur(d)
     elif act == "host-delete":
         acces.retirer_serveur(alias)
+    elif act == "tunnel":
+        save_tunnel(d)
     elif act == "test":
         return acces.tester(alias, acces.serveurs(acces.lire_config()))
     elif act == "terminal":
@@ -1152,14 +1199,19 @@ env_cache = {"at": 0.0, "roots": None, "found": {}}
 
 
 def env_files():
-    roots = scan_roots(load())
+    cfg = load()
+    roots = scan_roots(cfg)
     if env_cache["roots"] != roots or time.monotonic() - env_cache["at"] > 30:
         env_cache.update(roots=roots, found=variables.dossiers(roots), at=time.monotonic())
-    return env_cache["found"]
+    # le dossier d'une app compte aussi s'il est ailleurs
+    apps = {a["cwd"]: names for a in cfg["apps"] if not a.get("tunnel") and (names := variables.fichiers(a["cwd"]))}
+    return {**env_cache["found"], **apps}
 
 
 def env_status(q):
-    return {"projects": [variables.resume(f, names) for f, names in sorted(env_files().items())]}
+    """Tous les dossiers, ou seulement celui demandé par la fiche d'une app."""
+    only = q.get("path", [None])[0]
+    return {"projects": [variables.resume(f, names) for f, names in sorted(env_files().items()) if only in (None, f)]}
 
 
 def env_compare(q):

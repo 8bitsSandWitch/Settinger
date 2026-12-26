@@ -1,9 +1,10 @@
 """Comparaison des fichiers .env, sur des projets inventés."""
 import json, subprocess, sys, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import acces, variables
+import acces, settinger, variables
 
 
 class Env(unittest.TestCase):
@@ -51,6 +52,14 @@ class Env(unittest.TestCase):
         subprocess.run(["git", "-C", self.d, "add", ".env"], check=True)
         r = variables.resume(str(self.d), [".env", ".env.local"])
         self.assertEqual([f["tracked"] for f in r["files"]], [True, False])
+
+    def test_fiche_d_une_app(self):
+        """Le dossier de l'app est lu même hors des dossiers analysés, et lui seul."""
+        self.put(".env", "A=1")
+        cfg = {"apps": [{"cwd": str(self.d)}, {"cwd": "/etc", "tunnel": {}}], "scan_roots": [str(self.d / "ailleurs")]}
+        with mock.patch.object(settinger, "load", return_value=cfg):
+            self.assertEqual([p["path"] for p in settinger.env_status({"path": [str(self.d)]})["projects"]], [str(self.d)])
+            self.assertEqual(settinger.env_status({"path": ["/etc"]})["projects"], [])
 
 
 if __name__ == "__main__":

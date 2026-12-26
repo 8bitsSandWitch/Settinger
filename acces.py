@@ -2,7 +2,7 @@
 
 Le contenu d'une clé privée n'est jamais lu : seulement son nom et ses droits.
 """
-import base64, hashlib, os, pwd, re, shutil, subprocess, tempfile, threading, time
+import base64, hashlib, os, pwd, re, shlex, shutil, subprocess, tempfile, threading, time
 from pathlib import Path
 
 import projets
@@ -325,14 +325,52 @@ def tester(alias, hosts):
         return {"ok": True, "text": f"Connecté au compte {next(g for g in m.groups() if g)}."}
     if r.returncode == 0:
         return {"ok": True, "text": "Connexion réussie."}
+    return {"ok": False, "text": expliquer(said) or (said.splitlines()[-1][:300] if said else "La connexion a échoué.")}
+
+
+def expliquer(said):
+    """Message de ssh en mots simples, ou None s'il n'est pas connu."""
     for motif, text in (
+        ("(Address already in use|cannot listen to port)", "Le port de ce PC est déjà occupé. Choisis-en un autre."),
         ("REMOTE HOST IDENTIFICATION HAS CHANGED", "L'empreinte du serveur a changé. Vérifie auprès de son administrateur avant de te connecter."),
         ("Host key verification failed|No .* host key is known", "Serveur jamais vu. Ouvre un terminal une première fois pour vérifier son empreinte."),
         ("Permission denied", "Accès refusé. La clé n'est pas ajoutée sur le serveur, ou elle attend sa phrase secrète : ouvre un terminal une fois."),
         ("Could not resolve", "Adresse introuvable."), ("timed out|No route", "Le serveur ne répond pas."), ("refused", "Le serveur refuse la connexion sur ce port.")):
         if re.search(motif, said):
-            return {"ok": False, "text": text}
-    return {"ok": False, "text": said.splitlines()[-1][:300] if said else "La connexion a échoué."}
+            return text
+    return None
+
+
+# ---------- tunnels ----------
+# ports qui ne parlent pas http : on copie l'adresse au lieu de l'ouvrir dans le navigateur
+SANS_PAGE = {22, 25, 1433, 1521, 3306, 3389, 5432, 5672, 5900, 6379, 9042, 11211, 27017, 33060}
+
+
+def verifier_tunnel(d, hosts):
+    """(réglage du tunnel, port sur ce PC)"""
+    alias, target = str(d.get("alias") or ""), str(d.get("host") or "").strip() or "localhost"
+    commande(alias, hosts)  # refuse un serveur absent de la liste
+    if reel(alias, hosts).lower() in FORGES:
+        raise Refus("GitHub et GitLab n'acceptent pas de tunnel.")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", target):
+        raise Refus("Adresse invalide. Exemple : localhost ou base.interne")
+
+    def port(key, low, label):
+        v = str(d.get(key) or "")
+        if not (v.isascii() and v.isdigit() and low <= int(v) <= 65535):
+            raise Refus(f"{label} doit être compris entre {low} et 65535.")
+        return int(v)
+
+    remote = port("remote", 1, "Le port du serveur")
+    return {"alias": alias, "host": target, "remote": remote}, port("local", 1024, "Le port de ce PC")
+
+
+def commande_tunnel(tunnel, local, hosts):
+    """Le tunnel n'écoute que sur ce PC, ne demande jamais rien et n'accepte pas un serveur inconnu."""
+    tunnel, local = verifier_tunnel({**tunnel, "local": local}, hosts)
+    cmd, _ = commande(tunnel["alias"], hosts, "-N", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ExitOnForwardFailure=yes",
+                      "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30", "-L", f"127.0.0.1:{local}:{tunnel['host']}:{tunnel['remote']}")
+    return "exec " + shlex.join(cmd)
 
 
 TERMINAUX = (("gnome-terminal", "--"), ("konsole", "-e"), ("x-terminal-emulator", "-e"), ("xterm", "-e"))

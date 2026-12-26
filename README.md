@@ -20,12 +20,14 @@
 - **Ressources :** processeur, mémoire et chaque GPU, au total et par programme.
 - **Packages :** le poids des dépendances de chaque projet npm, pnpm, Yarn, Bun, Python et Flutter, package par package. En ajouter, en retirer, supprimer celles des projets oubliés et vider les caches.
 - **Docker :** les conteneurs, regroupés par projet Compose : démarrer, arrêter, relancer, lire le journal. Le poids des images et du cache, à supprimer quand rien ne les utilise.
-- **Fichiers .env :** les variables manquantes, vides ou en trop par rapport au modèle, sans jamais afficher une valeur. Alerte si un `.env` est suivi par git.
-- **Git et SSH :** l'identité qui signe chaque projet, avec une alerte si ce n'est pas la bonne. Créer une clé, copier sa partie publique, gérer les serveurs de `~/.ssh/config`, tester une connexion ou ouvrir un terminal.
+- **Fichiers .env :** les variables manquantes, vides ou en trop par rapport au modèle, sans jamais afficher une valeur. Aussi dans la fiche de chaque app. Alerte si un `.env` est suivi par git.
+- **Git et SSH :** l'identité qui signe chaque projet, avec une alerte si ce n'est pas la bonne. Créer une clé, copier sa partie publique, gérer les serveurs de `~/.ssh/config`, tester une connexion ou ouvrir un terminal. Des tunnels vers la base ou le site interne d'un serveur, à démarrer comme une app.
 
-![Poids des dépendances de chaque projet](docs/images/packages.png)
-
-![Consommation de la machine et de chaque programme](docs/images/ressources.png)
+| | |
+|---|---|
+| ![Conteneurs Docker d'un projet](docs/images/docker.png) **Docker** | ![Variables manquantes d'un fichier .env](docs/images/env.png) **Fichiers .env** |
+| ![Identité git de chaque projet](docs/images/git-ssh.png) **Identités git** | ![Tunnels SSH vers un serveur](docs/images/tunnels.png) **Tunnels SSH** |
+| ![Poids des dépendances de chaque projet](docs/images/packages.png) **Packages** | ![Consommation de la machine et de chaque programme](docs/images/ressources.png) **Ressources** |
 
 *Captures faites avec des projets de démonstration.*
 
