@@ -32,10 +32,30 @@ def lire_toml(path):
         return {}
 
 
+# Réglages qu'un dépôt peut contenir sans pouvoir lancer un programme pendant « git status ».
+# Liste fermée : un réglage inconnu (filtre, extension LFS, clone partiel...) empêche la lecture.
+REGLAGES_SURS = re.compile(
+    r"core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf"
+    r"|quotepath|longpaths|fsmonitor|untrackedcache|hookspath|sshcommand|editor|excludesfile|attributesfile|worktree|sparsecheckout(cone)?)"
+    r"|extensions\.(objectformat|refstorage|worktreeconfig)|index\..*|status\..*|init\..*|include\.path|includeif\..*\.path"
+    r"|remote\..*\.(url|pushurl|fetch|push|gh-resolved|tagopt|prune|mirror|skipdefaultupdate)|remote\.pushdefault|branch\..*|user\..*|author\..*"
+    r"|committer\..*|submodule\..*|pull\..*|push\..*|fetch\..*|merge\..*|rebase\..*|commit\..*|gc\..*|maintenance\..*|color\..*"
+    r"|credential\..*|http\..*|url\..*|gui\..*|alias\..*|lfs\.repositoryformatversion|lfs\..*\.(access|locksverify)", re.I)
+
+
 def git(folder, *args):
-    """Lit un dépôt sans verrou et sans lancer le programme fsmonitor qu'il pourrait imposer."""
+    """Lit un dépôt sans verrou, sans son programme fsmonitor et sans rien télécharger."""
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "GIT_TERMINAL_PROMPT": "0"}
     return subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(folder), *args],
-                          capture_output=True, text=True, errors="replace", timeout=20)
+                          capture_output=True, text=True, errors="replace", timeout=20, env=env)
+
+
+def reglages_surs(folder):
+    """Vrai si les réglages propres au dépôt sont tous sans danger. Ceux de l'utilisateur sont de confiance."""
+    r = git(folder, "config", "--show-scope", "--name-only", "--list", "-z")
+    parts = r.stdout.split("\0")
+    return r.returncode == 0 and all(REGLAGES_SURS.fullmatch(name) for scope, name in zip(parts[::2], parts[1::2])
+                                     if scope not in ("system", "global", "command"))
 
 
 # ---------- dossiers qu'on peut recréer ----------
@@ -284,10 +304,8 @@ def detecter(folder):
 def etat_git(folder):
     """{"branch", "changes", "ahead", "behind"}, ou None hors d'un dépôt."""
     try:
-        # « git status » lance les filtres définis par le dépôt lui-même : dans ce cas, on ne le lit pas.
-        # Ceux de l'utilisateur (Git LFS, par exemple) sont dans sa propre configuration et restent permis.
-        conf = git(folder, "config", "--show-scope", "--name-only", "--list")
-        if conf.returncode or re.search(r"^(local|worktree)\s+filter\..*\.(clean|process)$", conf.stdout, re.M | re.I):
+        # « git status » peut lancer des programmes choisis par le dépôt lui-même : dans le doute, on ne le lit pas
+        if not reglages_surs(folder):
             return None
         r = git(folder, "status", "--porcelain=v2", "--branch", "--ignore-submodules=dirty", "--", ".")
     except (OSError, subprocess.TimeoutExpired):

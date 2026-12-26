@@ -106,6 +106,39 @@ class DepotPiege(Base):
                 self.assertFalse(self.trace.exists())
                 self.git("config", "--unset", f"filter.x.{key}")
 
+    def test_extension_lfs(self):
+        self.git("config", "lfs.extension.x.clean", f"touch {self.trace}; cat")
+        self.assertIsNone(projets.etat_git(self.repo))
+
+    def test_reglages_courants_acceptes(self):
+        for k, v in (("remote.origin.url", "https://exemple.com/a.git"), ("branch.main.remote", "origin"),
+                     ("user.email", "a@exemple.com"), ("lfs.repositoryformatversion", "0")):
+            self.git("config", k, v)
+        self.assertIsNotNone(projets.etat_git(self.repo))
+
+    def test_hook(self):
+        for hook in (".git/hooks/post-index-change", "autres/post-index-change"):
+            self.put(f"p/{hook}", f"#!/bin/sh\ntouch {self.trace}\n").chmod(0o755)
+        for path in (".git/hooks", "autres"):
+            self.git("config", "core.hookspath", path)
+            os.utime(self.repo / "a.txt", (1, 1))  # l'index est à rafraîchir
+            self.assertIsNotNone(projets.etat_git(self.repo))
+            self.assertFalse(self.trace.exists())
+        subprocess.run(["git", "-C", self.repo, "status"], check=True, capture_output=True)
+        self.assertTrue(self.trace.exists())  # le piège fonctionne avec un git ordinaire
+
+    def test_clone_partiel(self):
+        """Il manque un objet au dépôt : git irait le chercher avec le programme choisi par le dépôt."""
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+        tree = subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True, check=True).stdout.strip()
+        (self.repo / ".git/objects" / tree[:2] / tree[2:]).unlink()
+        for k, v in (("core.repositoryformatversion", "1"), ("extensions.partialclone", "origin"), ("remote.origin.promisor", "true"),
+                     ("remote.origin.url", str(self.root)), ("remote.origin.uploadpack", f"touch {self.trace};")):
+            self.git("config", k, v)
+        self.assertIsNone(projets.etat_git(self.repo))
+        projets.git(self.repo, "status")  # même sans le contrôle des réglages, rien n'est lancé
+        projets.recreable(self.repo / "node_modules")
+        self.assertFalse(self.trace.exists())
 
 class Nettoyage(Base):
     def setUp(self):
