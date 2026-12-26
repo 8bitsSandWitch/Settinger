@@ -17,6 +17,7 @@ Projet personnel : les réponses se font selon disponibilité. Seule la dernièr
 - Actions acceptées seulement avec un en-tête spécial et une origine locale, pour qu'un autre site ouvert dans le navigateur ne puisse rien déclencher.
 - Politique de contenu stricte (CSP), affichage dans une autre page interdit.
 - Services système limités à la liste des réglages. Les droits administrateur sont demandés par le système, jamais par Settinger.
+- Nettoyage limité aux dossiers de dépendances et de compilation trouvés par l'analyse. Refusé s'ils sont enregistrés dans git, utilisés par un programme, ou impossibles à recréer.
 - Aucune donnée envoyée à l'extérieur, aucune mesure d'audience. Seule l'installation de packages, à la demande, télécharge depuis Internet.
 
 ## Limites connues

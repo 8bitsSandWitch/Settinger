@@ -1,5 +1,5 @@
 import { Boxes, Gauge, LayoutGrid, Moon, Network, PanelLeftClose, PanelLeftOpen, Server, Sun, type LucideIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Toaster, toast } from "sonner";
 import type { Act } from "@/components/app-detail";
 import { ConfirmProvider, useConfirm } from "@/components/confirm";
@@ -16,7 +16,9 @@ import { PortsView, ServicesView, type Run } from "@/views/system";
 
 const PAGES = [["apps", "Apps", LayoutGrid], ["services", "Services", Server], ["ports", "Ports", Network], ["resources", "Ressources", Gauge], ["packages", "Packages", Boxes]] as const satisfies readonly (readonly [string, string, LucideIcon])[];
 type Page = (typeof PAGES)[number][0];
-const readPage = () => PAGES.find(([id]) => `#${id}` === location.hash)?.[0] ?? "apps";
+const readPage = () => PAGES.find(([id]) => location.hash === `#${id}` || location.hash.startsWith(`#${id}/`))?.[0] ?? "apps";
+/** Projet ouvert dans la page Packages : #packages/<dossier> */
+const readPath = () => { try { return decodeURIComponent(location.hash.split("/")[1] ?? "") || null; } catch { return null; } };
 
 export default function App() {
   const [dark, setDark] = useState(document.documentElement.classList.contains("dark"));
@@ -34,6 +36,7 @@ export default function App() {
 
 function Shell({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   const [page, setPage] = useState<Page>(readPage);
+  const [path, setPath] = useState(readPath);
   const { data: status, error, refresh } = usePoll<Status>("/api/status", 2500);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const confirm = useConfirm();
@@ -41,10 +44,20 @@ function Shell({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   const slim = sidebar === "icons";
 
   useEffect(() => {
-    const f = () => { setPage(readPage()); window.scrollTo(0, 0); };
+    const f = () => { setPage(readPage()); setPath(readPath()); window.scrollTo(0, 0); };
     window.addEventListener("hashchange", f);
     return () => window.removeEventListener("hashchange", f);
   }, []);
+
+  // fin d'un démarrage groupé : dire ce qui n'a pas marché
+  const series = status?.series, waiting = useRef(false);
+  useEffect(() => {
+    if (!series) return;
+    if (waiting.current && !series.running) {
+      if (series.errors.length) toast.error(`${series.title} : ${series.errors.join(". ")}.`, { duration: 15000 }); else toast.success(`${series.title} : terminé`);
+    }
+    waiting.current = series.running;
+  }, [series?.id, series?.running]); // eslint-disable-line
 
   const run: Run = async (key, pending, url, body, done) => {
     setBusy((b) => new Set(b).add(key));
@@ -64,6 +77,7 @@ function Shell({ dark, toggle }: { dark: boolean; toggle: () => void }) {
     });
     else if (action === "delete") confirm({ title: `Retirer ${app.name} de la liste ?`, text: "Les fichiers du projet ne sont pas touchés.", action: verb, run: go });
     else if (app.state === "external" && action !== "start") confirm({ title: `${verb} ${app.name} ?`, text: `Elle a été lancée hors de Settinger. Ses ${app.count} processus seront arrêtés (ports ${app.ports.join(", ")}).`, action: verb, run: go });
+    else if (action === "start" && app.needs.length) api("/api/app", { id: app.id, action }).then(refresh).catch((e: Error) => toast.error(e.message));
     else go();
   };
 
@@ -95,7 +109,7 @@ function Shell({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       <header className="flex items-center justify-between border-b bg-card px-4 py-2 md:hidden">{logo(false)}{theme}</header>
       <main className="mx-auto max-w-[1360px] p-4 pb-28 md:p-6">
         {error && <p role="alert" className="mb-4 rounded-lg border border-bad p-3 text-bad">{error}</p>}
-        {page === "packages" ? <PackagesView /> : page === "resources" ? <ResourcesView /> : !status ? (!error && <p className="text-muted-foreground">Lecture de l'état des apps…</p>)
+        {page === "packages" ? <PackagesView path={path} /> : page === "resources" ? <ResourcesView /> : !status ? (!error && <p className="text-muted-foreground">Lecture de l'état des apps…</p>)
           : page === "services" ? <ServicesView services={status.services} busy={busy} run={run} />
           : page === "ports" ? <PortsView others={status.others} busy={busy} run={run} />
           : <AppsView status={status} busy={busy} act={act} refresh={refresh} />}

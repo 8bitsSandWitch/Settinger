@@ -5,17 +5,20 @@ Bibliothèque standard uniquement. N'écoute que sur 127.0.0.1.
 """
 import json, os, re, shutil, signal, subprocess, threading, time, tomllib, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib import metadata
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import projets
 from mesures import Mesures, programme
+from projets import distributions, norm
 
 HOME = Path.home()
 PORT = int(os.environ.get("SETTINGER_PORT", 7070))
 CONFIG = Path(os.environ.get("SETTINGER_CONFIG", HOME / ".config/settinger/config.json"))
 PREFIX = os.environ.get("SETTINGER_PREFIX", "settinger-app-")
-DIST = Path(__file__).resolve().parent / "dist"
+ICI = Path(__file__).resolve().parent
+DIST = ICI / "dist"
+MARQUES = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "settinger"  # arrêts demandés : voir alerte.sh
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".woff": "font/woff"}
 TICKS = os.sysconf("SC_CLK_TCK")
@@ -76,8 +79,30 @@ def category_name(value):
     return name or None
 
 
+def check_needs(app, needs, cfg):
+    """Ce qui doit tourner avant l'app : ["app:<id>", "service:<nom>"]."""
+    needs = list(dict.fromkeys(needs)) if isinstance(needs, list) and all(isinstance(n, str) for n in needs) else []
+    others = {f"app:{a['id']}": a for a in cfg["apps"] if a["id"] != app["id"]}
+    services = {f"service:{s}" for s in cfg.get("services", [])}
+    needs = [n for n in needs if n in others or n in services]
+    todo, seen = list(needs), set()
+    while todo:
+        n = todo.pop()
+        if n == f"app:{app['id']}":
+            raise Erreur("Ces apps s'attendraient l'une l'autre. Décoche une des apps à démarrer avant.")
+        if n not in seen:
+            seen.add(n)
+            todo += others.get(n, {}).get("needs", [])
+    return needs
+
+
 def category_action(d):
     act = d.get("action")
+    if act in ("start", "stop"):
+        ids = [a["id"] for a in load()["apps"] if group_of(a) == d.get("name")]
+        if not ids:
+            raise Erreur("Cette catégorie est vide.")
+        return start_series(act, ids, f"{'Démarrage' if act == 'start' else 'Arrêt'} de {d['name']}")
     with config_lock:
         cfg = load()
         if act == "move":
@@ -123,6 +148,7 @@ def save_app(d):
            "cwd": str(folder.resolve()), "cmd": cmd, "port": port, "category": category_name(d.get("category"))}
     with config_lock:
         cfg = load()
+        app["needs"] = check_needs(app, d.get("needs"), cfg)
         ids = [a["id"] for a in cfg["apps"]]
         if app["id"] in ids:
             cfg["apps"][ids.index(app["id"])] = app
@@ -330,7 +356,7 @@ def scan():
             state = "failed" if s == "failed" else "stopped"
         pm = manager(a)
         install = bool(pm) and not (Path(a["cwd"]) / "node_modules").exists()
-        apps.append({**a, "state": state, "ports": opened, "count": len(mine | ext), "group": group_of(a),
+        apps.append({**a, "needs": a.get("needs", []), "git": git_of(a["cwd"]), "state": state, "ports": opened, "count": len(mine | ext), "group": group_of(a),
                      **mesures.of(mine | ext), "uptime": uptime(mine | ext, procs), "install": install, "manager": pm, "install_failed": inst == "failed",
                      "taken": state in ("stopped", "failed") and a["port"] in ports})
     others = []
@@ -342,7 +368,8 @@ def scan():
     names = cfg.get("services", [])
     services = [{"name": n, "active": s.get("ActiveState") == "active", "desc": s.get("Description", "")}
                 for n, s in units([f"{x}.service" for x in names], user=False).items() if s.get("LoadState") == "loaded"]
-    return {"apps": apps, "categories": cfg.get("categories", []), "others": others, "services": services, "machine": machine()}, pids
+    return {"apps": apps, "categories": cfg.get("categories", []), "others": others, "services": services, "machine": machine(),
+            "series": {k: series[k] for k in ("id", "running", "title", "step", "errors")}}, pids
 
 
 def status():
@@ -365,13 +392,16 @@ def resources():
     return {"machine": st["machine"], "programs": rows}
 
 
-def launch(app, u, title, cmd):
+def launch(app, u, title, cmd, alert=False):
     run("systemctl", "--user", "reset-failed", u)
     # même étiquette pour l'app et son installation : un seul journal
     r = run("systemd-run", "--user", f"--unit={u}", f"--description={title}",
             f"--working-directory={app['cwd']}", "-p", "TimeoutStopSec=10", "-p", "Type=exec",
             "-p", f"SyslogIdentifier={unit(app['id'])}", "-E", f"PATH={LOGIN_PATH}",
-            "-E", "PYTHONUNBUFFERED=1", "--", "/bin/bash", "-c", cmd)
+            "-E", "PYTHONUNBUFFERED=1",
+            *(["-p", f"ExecStopPost={ICI / 'alerte.sh'}", "-E", f"SETTINGER_ID={PREFIX}{app['id']}",
+               "-E", f"SETTINGER_NOM={app['name']}"] if alert else []),
+            "--", "/bin/bash", "-c", cmd)
     if r.returncode:
         raise Erreur(r.stderr.strip() or "Le démarrage a échoué.")
 
@@ -386,7 +416,7 @@ def install(app):
     if not pm:
         raise Erreur("Ce projet n'a pas de package.json.")
     if not shutil.which(pm, path=LOGIN_PATH):
-        raise Erreur(f"{pm} n'est pas installé sur ce PC.")
+        raise Erreur(f"{pm} est introuvable dans un nouveau terminal. Installe-le, puis réessaie.")
     u = unit(app["id"])
     if busy_installing(app):
         raise Erreur("L'installation est déjà en cours.")
@@ -397,6 +427,10 @@ def install(app):
     launch(app, install_unit(app["id"]), f"Settinger : dépendances de {app['name']}", f"{pm} install")
 
 
+def mark(app):
+    return MARQUES / f"{PREFIX}{app['id']}.arret"
+
+
 def start(app):
     if busy_installing(app):
         raise Erreur("Attends la fin de l'installation des dépendances.")
@@ -405,7 +439,8 @@ def start(app):
     if not Path(app["cwd"]).is_dir():
         raise Erreur(f"Dossier introuvable : {app['cwd']}")
     run("systemctl", "--user", "reset-failed", install_unit(app["id"]))
-    launch(app, unit(app["id"]), f"Settinger : {app['name']}", app["cmd"])
+    mark(app).unlink(missing_ok=True)
+    launch(app, unit(app["id"]), f"Settinger : {app['name']}", app["cmd"], alert=load().get("alerts", True))
 
 
 def stop(app):
@@ -415,6 +450,8 @@ def stop(app):
         return
     u = unit(app["id"])
     if units([u])[u].get("ActiveState") in ("active", "activating", "deactivating"):
+        MARQUES.mkdir(parents=True, exist_ok=True)
+        mark(app).touch()  # arrêt voulu : pas d'alerte
         r = run("systemctl", "--user", "stop", u)
         if r.returncode:
             raise Erreur(r.stderr.strip())
@@ -426,9 +463,139 @@ def stop(app):
     run("systemctl", "--user", "reset-failed", u)
 
 
+# ---------- démarrage dans l'ordre ----------
+series = {"id": 0, "running": False, "title": "", "step": "", "errors": [], "cancel": False}
+series_lock = threading.Lock()
+
+
+def in_order(ids, apps):
+    """Les apps demandées et tout ce dont elles ont besoin, chaque besoin avant celle qui l'attend."""
+    out = []
+
+    def visit(key):
+        if key in out or key.startswith("app:") and key[4:] not in apps:
+            return
+        if key.startswith("app:"):
+            for n in apps[key[4:]].get("needs", []):
+                visit(n)
+        out.append(key)
+
+    for i in ids:
+        visit(f"app:{i}")
+    return out
+
+
+def wait_ready(app):
+    u, end = unit(app["id"]), time.time() + 90
+    while time.time() < end:
+        if series["cancel"]:
+            raise Erreur("annulé")
+        state = units([u])[u].get("ActiveState")
+        if state not in ("active", "activating"):
+            raise Erreur("s'est arrêtée au démarrage, voir son journal")
+        if app["port"] in listeners() if app["port"] else state == "active":
+            if app["port"]:
+                return
+            time.sleep(1.5)  # sans port, on vérifie seulement qu'elle ne s'arrête pas aussitôt
+            if units([u])[u].get("ActiveState") == "active":
+                return
+        time.sleep(0.5)
+    raise Erreur(f"n'a pas ouvert son port {app['port']} en 90 s")
+
+
+def start_series(act, ids, title):
+    apps = {a["id"]: a for a in load()["apps"]}
+    with series_lock:
+        if series["running"]:
+            raise Erreur(f"{series['title']} est déjà en cours.")
+        series.update(id=series["id"] + 1, running=True, title=title, step="", errors=[], cancel=False)
+    keys = in_order(ids, apps)
+    if act == "stop":
+        keys = [k for k in reversed(keys) if k.startswith("app:") and k[4:] in ids]
+    threading.Thread(target=run_series, args=(act, keys, apps), daemon=True).start()
+
+
+def run_series(act, keys, apps):
+    failed = set()
+    try:
+        for n, key in enumerate(keys, 1):
+            if series["cancel"]:
+                break
+            kind, _, ref = key.partition(":")
+            app = apps.get(ref) if kind == "app" else None
+            name = app["name"] if app else ref
+            series["step"] = f"{name} ({n} sur {len(keys)})"
+            try:
+                if kind == "service":
+                    s = units([f"{ref}.service"], user=False)[f"{ref}.service"].get("ActiveState")
+                    if s != "active":
+                        service_action({"name": ref, "action": "start"})
+                    continue
+                now = next(a for a in scan()[0]["apps"] if a["id"] == ref)
+                on = now["state"] in ("running", "external", "starting")
+                if act == "stop":
+                    if on:
+                        stop(app)
+                    continue
+                if blocked := [b for b in app.get("needs", []) if b in failed]:
+                    names = ", ".join(apps[b[4:]]["name"] if b.startswith("app:") else b[8:] for b in blocked)
+                    raise Erreur(f"pas démarrée, elle attend {names}")
+                if not on:
+                    if now["install"]:
+                        raise Erreur("ses dépendances ne sont pas installées")
+                    start(app)
+                if now["state"] != "external":
+                    wait_ready(app)
+            except Erreur as e:
+                failed.add(key)
+                if not series["cancel"]:
+                    series["errors"].append(f"{name} : {e}")
+            except Exception as e:
+                failed.add(key)
+                series["errors"].append(f"{name} : erreur interne, {e}")
+            finally:
+                recent["at"] = 0.0
+    finally:
+        series.update(running=False, step="")
+
+
+def cancel_series(d):
+    series["cancel"] = True
+
+
+# ---------- git ----------
+git_cache, git_lock = {}, threading.Lock()
+
+
+def git_of(cwd):
+    """Dernier état connu ; il est relu en arrière-plan au plus toutes les 20 s."""
+    old = git_cache.get(cwd)
+    if (not old or time.monotonic() - old["at"] > 20) and not (old and old["busy"]):
+        entry = git_cache[cwd] = {"at": time.monotonic(), "busy": True, "state": old and old["state"]}
+
+        def read():
+            with git_lock:  # un seul git à la fois
+                try:
+                    entry["state"] = projets.etat_git(cwd)
+                finally:
+                    entry.update(busy=False, at=time.monotonic())
+        threading.Thread(target=read, daemon=True).start()
+    return git_cache[cwd]["state"]
+
+
+def detect(q):
+    path = q.get("path", [""])[0].strip()
+    folder = Path(path).expanduser() if path else None
+    if not folder or not folder.is_absolute() or not folder.is_dir():
+        return {"exists": False, "name": "", "choices": []}
+    return {"exists": True, "name": folder.name, "choices": projets.detecter(folder)}
+
+
 def app_action(d):
     app, act = get_app(d.get("id")), d.get("action")
     if act == "start":
+        if app.get("needs"):
+            return start_series("start", [app["id"]], f"Démarrage de {app['name']}")
         start(app)
     elif act == "stop":
         stop(app)
@@ -446,6 +613,8 @@ def app_action(d):
         with config_lock:
             cfg = load()
             cfg["apps"] = [a for a in cfg["apps"] if a["id"] != app["id"]]
+            for a in cfg["apps"]:
+                a["needs"] = [n for n in a.get("needs", []) if n != f"app:{app['id']}"]
             save(cfg)
     else:
         raise Erreur("Action inconnue.")
@@ -487,15 +656,12 @@ def service_action(d):
 job = {"running": False, "title": "", "log": "", "ok": None}
 job_lock = threading.Lock()
 size_cache = {}
+packages_cache = {}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?((==|>=|<=|~=|<|>)[A-Za-z0-9.*]+)?")
 
 
-def norm(req):
-    return re.sub(r"[-_.]+", "-", re.match(r"[A-Za-z0-9._-]+", req).group()).lower()
-
-
-def project():
-    path = load().get("packages_project")
+def project(path=None):
+    path = str(known_project(path)) if path else load().get("packages_project")
     if not path:
         raise Erreur(f"Aucun projet de packages choisi. Indique son dossier dans « packages_project », dans {CONFIG}")
     p = Path(path).expanduser()
@@ -504,25 +670,16 @@ def project():
     return p
 
 
-def packages():
-    root = project()
+def packages(path=None):
+    root = project(path)
     conf = tomllib.loads((root / "pyproject.toml").read_text())
     site = next(iter((root / ".venv/lib").glob("python3*/site-packages")), None)
     installed = {}
     if site:
         key = (str(site), site.stat().st_mtime_ns)
         if key not in size_cache:
-            found = {}
-            for d in metadata.distributions(path=[str(site)]):
-                size = 0
-                for f in d.files or []:
-                    try:
-                        size += os.stat(d.locate_file(f)).st_size
-                    except OSError:
-                        pass
-                found[norm(d.metadata["Name"])] = {"version": d.version, "size": size}
             size_cache.clear()
-            size_cache[key] = found
+            size_cache[key] = distributions(site)
         installed = size_cache[key]
 
     def info(reqs):
@@ -541,8 +698,8 @@ def packages():
 
 
 def package_job(d):
-    root, act = project(), d.get("action")
-    state = packages()
+    root, act = project(d.get("path")), d.get("action")
+    state = packages(d.get("path"))
     known = [g["name"] for g in state["groups"]]
     wanted = [g["name"] for g in state["groups"] if g["installed"]]
     steps, uv = [], shutil.which("uv", path=LOGIN_PATH) or str(HOME / ".local/bin/uv")
@@ -564,43 +721,276 @@ def package_job(d):
     else:
         raise Erreur("Action inconnue.")
     steps.append([uv, "sync", *(x for g in wanted for x in ("--group", g))])
+    begin(title, root, steps)
+
+
+def begin(title, root, steps):
+    """Lance des étapes (commandes ou fonctions) l'une après l'autre, avec un seul journal."""
     with job_lock:
         if job["running"]:
-            raise Erreur("Une installation est déjà en cours.")
+            raise Erreur("Une autre opération est en cours. Attends qu'elle se termine.")
         job.update(running=True, title=title, log="", ok=None)
     threading.Thread(target=work, args=(root, steps), daemon=True).start()
 
 
+def say(text):
+    job["log"] = (job["log"] + text)[-40000:]
+
+
+FICHIERS = ("pyproject.toml", "uv.lock", "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
+            "bun.lockb", "pubspec.yaml", "pubspec.lock")
+
+
 def work(root, steps):
-    files = [root / "pyproject.toml", root / "uv.lock"]
     ok = False
     try:
-        backup = {f: f.read_bytes() for f in files if f.exists()}
+        backup = {root / f: (root / f).read_bytes() for f in FICHIERS if (root / f).exists()}
         for s in steps:
-            job["log"] += "$ uv " + " ".join(s[1:]) + "\n"
-            p = subprocess.Popen(s, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                 env={**os.environ, "PATH": LOGIN_PATH, "NO_COLOR": "1"})
+            if callable(s):
+                s()
+                continue
+            say("$ " + " ".join([Path(s[0]).name, *s[1:]]) + "\n")
+            p = subprocess.Popen(s, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                                 stdin=subprocess.DEVNULL, env={**os.environ, "PATH": LOGIN_PATH, "NO_COLOR": "1", "CI": "1"})
             for line in p.stdout:
-                job["log"] = (job["log"] + line)[-40000:]
+                say(line)
             if p.wait():
                 for f, data in backup.items():
-                    f.write_bytes(data)
-                job["log"] += "\nÉchec. La liste des packages a été remise comme avant.\n"
+                    if f.read_bytes() != data:
+                        f.write_bytes(data)
+                say("\nÉchec. La liste des packages a été remise comme avant.\n")
                 break
         else:
             ok = True
     except Exception as e:
-        job["log"] += f"\n{e}\n"
+        say(f"\n{e}\n")
     finally:
         size_cache.clear()
+        packages_cache.pop(str(root), None)
+        weigh(force=str(root))
         job.update(running=False, ok=ok)
 
 
+# ---------- projets du disque ----------
+disk = {"scanning": False, "at": 0.0, "projects": {}, "caches": []}
+disk_lock = threading.Lock()
+weights = {}  # dossier -> (date de modification, (taille, place rendue))
+CACHES = [  # (id, nom, dossier, commande qui le vide ; None : on efface le dossier ; False : à ne pas vider ici)
+    ("npm", "npm", ".npm/_cacache", None), ("pnpm", "pnpm, index", ".cache/pnpm", None),
+    ("pnpm-store", "pnpm, fichiers partagés", ".local/share/pnpm/store", ["pnpm", "store", "prune"]),
+    ("yarn", "Yarn", ".cache/yarn", None), ("pip", "pip", ".cache/pip", None), ("uv", "uv", ".cache/uv", ["uv", "cache", "clean"]),
+    ("pub", "Flutter et Dart", ".pub-cache/hosted", False), ("gradle", "Gradle", ".gradle/caches", False)]
+
+
+def scan_roots(cfg):
+    roots = [Path(x).expanduser() for x in cfg.get("scan_roots") or ["~/Documents/GitHub"]]
+    extra = [Path(a["cwd"]) for a in cfg["apps"]] + ([Path(cfg["packages_project"]).expanduser()] if cfg.get("packages_project") else [])
+    roots += [e for e in extra if not any(e.is_relative_to(x) for x in roots)]
+    return [x for x in dict.fromkeys(roots) if x.is_dir()]
+
+
+def weigh(force=None):
+    """Cherche les projets et pèse leurs dépendances. `force` : dossier à repeser, "" pour tous."""
+    with disk_lock:
+        disk["scanning"] = True
+        try:
+            found = projets.chercher(scan_roots(load()))
+            for p in found.values():
+                items = []
+                for a in p["artifacts"]:
+                    try:
+                        stamp = os.stat(a).st_mtime_ns
+                    except OSError:
+                        continue
+                    if a not in weights or weights[a][0] != stamp or force is not None and a.startswith(force):
+                        weights[a] = (stamp, projets.poids(a))
+                    items.append({"path": a, "what": projets.nature(a), "size": weights[a][1][0], "free": weights[a][1][1]})
+                p["artifacts"] = items
+            caches = [{"id": i, "name": n, "path": str(HOME / d), "size": projets.poids(HOME / d)[0], "clean": c is not False}
+                      for i, n, d, c in CACHES if (HOME / d).is_dir()]
+            disk.update(projects=found, caches=caches, at=time.time())
+        finally:
+            disk["scanning"] = False
+
+
+def disk_status(q):
+    if not disk["scanning"] and not job["running"] and time.time() - disk["at"] > 600:
+        disk["scanning"] = True
+        threading.Thread(target=weigh, daemon=True).start()
+    cfg = load()
+    rows = [{"path": f, "name": Path(f).name, "kinds": p["kinds"], "artifacts": p["artifacts"], "modified": p["modified"],
+             "size": sum(a["size"] for a in p["artifacts"]), "free": sum(a["free"] for a in p["artifacts"])}
+            for f, p in disk["projects"].items()]
+    return {"scanning": disk["scanning"], "at": disk["at"], "projects": rows, "caches": disk["caches"],
+            "roots": cfg.get("scan_roots") or ["~/Documents/GitHub"], "free": shutil.disk_usage(HOME).free, "job": dict(job)}
+
+
+def disk_action(d):
+    act = d.get("action")
+    if act == "scan":
+        if not disk["scanning"]:
+            disk["scanning"] = True
+            threading.Thread(target=weigh, args=("",), daemon=True).start()
+    elif act == "roots":
+        roots = [str(x).strip() for x in d.get("roots") or [] if str(x).strip()]
+        for x in roots:
+            if not Path(x).expanduser().is_absolute() or not Path(x).expanduser().is_dir():
+                raise Erreur(f"Dossier introuvable : {x}")
+        with config_lock:
+            cfg = load()
+            cfg["scan_roots"] = roots
+            save(cfg)
+        disk["at"] = 0.0
+    elif act == "clean":
+        clean(d.get("paths") or [])
+    elif act == "cache":
+        cache = next((c for c in CACHES if c[0] == d.get("id") and c[3] is not False), None)
+        if not cache:
+            raise Erreur("Ce cache ne peut pas être vidé ici.")
+        _, name, folder, cmd = cache
+        if cmd and not shutil.which(cmd[0], path=LOGIN_PATH):
+            raise Erreur(f"{cmd[0]} est introuvable dans un nouveau terminal. Installe-le, puis réessaie.")
+        begin(f"Vidage du cache {name}", HOME, [[shutil.which(cmd[0], path=LOGIN_PATH), *cmd[1:]] if cmd else lambda: erase([HOME / folder])])
+    else:
+        raise Erreur("Action inconnue.")
+
+
+SHELLS = ("bash", "zsh", "sh", "fish", "dash")
+
+
+def check_unused(folder, procs):
+    """Refuse de toucher aux dépendances d'un projet dont un programme tourne."""
+    for pid, p in procs.items():
+        name = Path(p["argv"][0].lstrip("-")).name
+        if name in SHELLS and len(p["argv"]) == 1:
+            continue
+        if inside(p["cwd"], str(folder)) or p["argv"][0].startswith(f"{folder}/"):
+            raise Erreur(f"{Path(folder).name} est en cours d'utilisation ({name}). Arrête-le d'abord.")
+
+
+def clean(paths):
+    known = {a["path"]: f for f, p in disk["projects"].items() for a in p["artifacts"]}
+    if not paths or any(p not in known for p in paths):
+        raise Erreur("La liste a changé. Relance l'analyse.")
+    procs = processes()
+    for p in paths:
+        check_unused(known[p], procs)
+        if why := projets.recreable(p):
+            raise Erreur(f"{p} n'a pas été supprimé : {why}.")
+    n = len({known[p] for p in paths})
+    begin(f"Nettoyage de {n} projet{'s' if n > 1 else ''}", Path(known[paths[0]]), [lambda: erase(map(Path, paths))])
+
+
+def erase(folders):
+    for f in folders:
+        before = shutil.disk_usage(HOME).free
+        say(f"Suppression de {f}\n")
+        shutil.rmtree(f)
+        say(f"  {max(0, shutil.disk_usage(HOME).free - before) / 1e6:.0f} Mo libérés\n")
+
+
+def known_project(path):
+    if path not in disk["projects"]:
+        if not disk["at"]:
+            weigh()
+        if path not in disk["projects"]:
+            raise Erreur("Projet introuvable. Relance l'analyse depuis la page Packages.")
+    return Path(path)
+
+
+def tool(folder, kind):
+    """(nom de l'outil, commande de base ou None s'il manque)"""
+    if kind == "python":
+        if (folder / "uv.lock").exists():
+            return "uv", shutil.which("uv", path=LOGIN_PATH)
+        return "pip", shutil.which("python3", path=LOGIN_PATH)
+    name = projets.gestionnaire(folder) if kind == "node" else "flutter"
+    return name, shutil.which(name, path=LOGIN_PATH)
+
+
+def weigh_packages(folder, kind):
+    """Liste gardée en mémoire tant que rien n'a changé : la page la redemande toutes les 2 s."""
+    env = projets.venv(folder)
+    watched = [folder / f for f in (*FICHIERS, "requirements.txt", "node_modules", "node_modules/.package-lock.json", "node_modules/.modules.yaml")]
+    watched += (env / "lib").glob("python3*/site-packages") if env else []
+    key = (kind, tuple((str(f), f.stat().st_mtime_ns) for f in watched if f.exists()))
+    if packages_cache.get(str(folder), {}).get(kind, (None,))[0] != key:
+        packages_cache.setdefault(str(folder), {})[kind] = (key, projets.LISTES[kind](folder))
+    return packages_cache[str(folder)][kind][1]
+
+
+def project_detail(q):
+    folder = known_project(q.get("path", [""])[0])
+    p = disk["projects"][str(folder)]
+    sections = []
+    for kind in p["kinds"]:
+        name, exe = tool(folder, kind)
+        items = weigh_packages(folder, kind)
+        sections.append({"kind": kind, "tool": name, "available": bool(exe), "packages": sorted(items, key=lambda x: -x["size"])})
+    groups = "python" in p["kinds"] and (folder / "uv.lock").exists() and bool(projets.lire_toml(folder / "pyproject.toml").get("dependency-groups"))
+    return {"path": str(folder), "name": folder.name, "sections": sections, "artifacts": p["artifacts"], "groups": groups,
+            "free": shutil.disk_usage(folder).free, "job": dict(job)}
+
+
+NOM_NODE = re.compile(r"(@[a-z0-9][\w.-]*/)?[a-z0-9][\w.-]*(@[\w.^~*-]+)?", re.I)
+NOM_DART = re.compile(r"[a-z_][a-z0-9_]*(:\^?[\w.+-]+)?")
+
+
+def project_action(d):
+    folder, kind, act = known_project(d.get("path")), d.get("kind"), d.get("action")
+    if kind not in disk["projects"][str(folder)]["kinds"]:
+        raise Erreur("Ce projet n'utilise pas cet outil.")
+    name, exe = tool(folder, kind)
+    if not exe:
+        raise Erreur(f"{name} est introuvable dans un nouveau terminal. Installe-le, puis réessaie.")
+    if act != "remove" and shutil.disk_usage(folder).free < 1e9:
+        raise Erreur("Moins de 1 Go libre sur le disque. Libère de la place avant d'installer.")
+    pack, dev = str(d.get("name") or "").strip(), bool(d.get("dev"))
+    if act in ("add", "remove"):
+        if not {"node": NOM_NODE, "python": NAME, "flutter": NOM_DART}[kind].fullmatch(pack):
+            raise Erreur("Nom de package invalide.")
+        title = f"{'Ajout' if act == 'add' else 'Retrait'} de {pack} dans {folder.name}"
+    elif act == "install":
+        title = f"Installation des dépendances de {folder.name}"
+    else:
+        raise Erreur("Action inconnue.")
+    add, steps = act == "add", []
+    if kind == "node":
+        if act == "install":
+            args = ["install"]
+        else:
+            args = [("install" if name == "npm" else "add") if add else ("uninstall" if name == "npm" else "remove")]
+            args += (["-D"] if add and dev else []) + (["-w"] if name == "pnpm" and (folder / "pnpm-workspace.yaml").exists() else []) + [pack]
+        steps = [[exe, *args]]
+    elif kind == "flutter":
+        steps = [[exe, "pub", *(["get"] if act == "install" else [act, f"dev:{pack}" if add and dev else pack])]]
+    elif name == "uv":
+        steps = [[exe, *(["sync"] if act == "install" else [act, pack])]]
+    else:
+        env = projets.venv(folder)
+        if not env:
+            if act == "remove":
+                raise Erreur("Ce projet n'a pas d'environnement Python.")
+            env = folder / ".venv"
+            steps.append([exe, "-m", "venv", ".venv"])
+        py = [str(env / "bin/python"), "-m", "pip"]
+        if act == "install":
+            files = [f for f in ("requirements.txt",) if (folder / f).exists()]
+            steps.append([*py, "install", *(["-r", files[0]] if files else ["-e", "."])])
+        else:
+            steps.append([*py, "install", pack] if add else [*py, "uninstall", "-y", pack])
+    if act != "add":
+        check_unused(folder, processes())
+    begin(title, folder, steps)
+
+
 # ---------- HTTP ----------
-GET = {"/api/status": lambda q: status(), "/api/resources": lambda q: resources(), "/api/packages": lambda q: packages(),
+GET = {"/api/status": lambda q: status(), "/api/resources": lambda q: resources(), "/api/packages": lambda q: packages(q.get("path", [None])[0]),
+       "/api/disk": disk_status, "/api/project": project_detail, "/api/detect": detect,
        "/api/logs": lambda q: logs(q.get("id", [""])[0])}
 POST = {"/api/app": app_action, "/api/app/save": save_app, "/api/category": category_action, "/api/port/stop": stop_port,
-        "/api/service": service_action, "/api/packages": package_job}
+        "/api/service": service_action, "/api/packages": package_job, "/api/disk": disk_action, "/api/project": project_action,
+        "/api/series/cancel": cancel_series}
 
 
 class Handler(BaseHTTPRequestHandler):

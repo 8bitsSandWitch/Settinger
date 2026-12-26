@@ -1,15 +1,16 @@
-import { ArrowDown, ArrowUp, Download, ExternalLink, FolderInput, LayoutGrid, List, MoreHorizontal, PanelRightOpen, Pencil, Play, Plus, RotateCw, Search, Square, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Download, GitBranch, LoaderCircle, ExternalLink, FolderInput, LayoutGrid, List, MoreHorizontal, PanelRightOpen, Pencil, Play, Plus, RotateCw, Search, Square, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AppDetail, Hints, type Act } from "@/components/app-detail";
 import { AppForm } from "@/components/app-form";
+import { useConfirm } from "@/components/confirm";
 import { CategoryDialog, type Naming } from "@/components/category-dialog";
 import { Plate, STATES } from "@/components/plate";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import { api, bytes, gpuOf, isOn, percent, type Gpu, type LocalApp, type Status } from "@/lib/api";
+import { api, bytes, gitText, gpuOf, isOn, percent, type Gpu, type LocalApp, type Status } from "@/lib/api";
 import { useMedia } from "@/lib/use-media";
 import { useSaved } from "@/lib/use-saved";
 import { cn } from "@/lib/utils";
@@ -58,6 +59,9 @@ export function AppsView({ status, busy, act, refresh }: { status: Status; busy:
     title: `Renommer « ${group} »`, text: "Toutes les apps de cette catégorie suivent. Les dossiers sur le disque ne changent pas.", value: group,
     save: (name) => category({ action: "rename", from: group, name }),
   });
+  const together = (action: "start" | "stop", name: string) => quiet({ action, name });
+  const confirm = useConfirm();
+  const needsOf = (a: LocalApp) => a.needs.map((n) => n.startsWith("service:") ? n.slice(8) : status.apps.find((x) => `app:${x.id}` === n)?.name).filter(Boolean).join(", ");
   const classify: Classify = {
     names: order,
     to: (app, name) => quiet({ action: "move", id: app.id, name }),
@@ -76,7 +80,7 @@ export function AppsView({ status, busy, act, refresh }: { status: Status; busy:
     return [...m].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   }, [status.apps, status.categories, query, filter]);
   const current = status.apps.find((a) => a.id === selected) ?? (side ? running[0] ?? status.apps[0] : undefined);
-  const detail = current && <AppDetail key={current.id} app={current} gpus={status.machine.gpus} busy={busy.has(current.id)} act={act} open={openApp} edit={setForm} close={wide ? () => setPanel("closed") : undefined} />;
+  const detail = current && <AppDetail key={current.id} app={current} needs={needsOf(current)} gpus={status.machine.gpus} busy={busy.has(current.id)} act={act} open={openApp} edit={setForm} close={wide ? () => setPanel("closed") : undefined} />;
   const select = (a: LocalApp) => { setSelected(a.id); setPanel("open"); };
 
   return (
@@ -127,6 +131,13 @@ export function AppsView({ status, busy, act, refresh }: { status: Status; busy:
           <Button onClick={() => setForm(null)}><Plus />Ajouter une app</Button>
         </div>
 
+        {status.series.running && (
+          <p role="status" className="mb-4 flex items-center gap-3 rounded-lg border border-gold p-2 pl-3 text-sm">
+            <LoaderCircle className="size-4 shrink-0 animate-spin text-gold" aria-hidden />
+            <span className="flex-1">{status.series.title} : {status.series.step || "préparation"}</span>
+            <Button size="sm" variant="ghost" onClick={() => api("/api/series/cancel", {}).then(refresh).catch((e: Error) => toast.error(e.message))}>Interrompre</Button>
+          </p>
+        )}
         {groups.length === 0 && (
           <p className="rounded-xl border border-dashed p-8 text-center text-muted-foreground">
             {status.apps.length ? "Aucune app ne correspond à cette recherche." : "Ajoute un dossier et la commande qui le démarre."}
@@ -144,6 +155,7 @@ export function AppsView({ status, busy, act, refresh }: { status: Status; busy:
                   <DropdownMenuItem disabled={order.at(-1) === group} onSelect={() => move(group, 1)}><ArrowDown />Descendre</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              <GroupActions group={group} all={status.apps.filter((a) => a.group === group)} busy={status.series.running} run={together} confirm={confirm} />
             </div>
             <ul className={view === "list" ? "divide-y overflow-hidden rounded-xl border bg-card" : "grid grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))] gap-3"}>
               {apps.map((a) => (
@@ -167,8 +179,24 @@ export function AppsView({ status, busy, act, refresh }: { status: Status; busy:
         </Sheet>
       )}
       <CategoryDialog naming={naming} onClose={() => setNaming(null)} />
-      <AppForm app={form} categories={order} onClose={() => setForm(undefined)} onSaved={refresh} />
+      <AppForm app={form} apps={status.apps} services={status.services} categories={order} onClose={() => setForm(undefined)} onSaved={refresh} />
     </div>
+  );
+}
+
+/** Tout démarrer dans l'ordre des besoins, ou tout arrêter. */
+function GroupActions({ group, all, busy, run, confirm }: {
+  group: string; all: LocalApp[]; busy: boolean; run: (a: "start" | "stop", group: string) => void; confirm: ReturnType<typeof useConfirm>;
+}) {
+  const on = all.filter(isOn);
+  if (all.length < 2) return null;
+  return (
+    <span className="ml-auto flex gap-1">
+      {on.length > 0 && <Button size="sm" variant="ghost" disabled={busy} aria-label={`Tout arrêter dans ${group}`} onClick={() => confirm({
+        title: `Arrêter ${on.length > 1 ? `les ${on.length} apps` : "l'app"} de ${group} ?`, action: "Tout arrêter", text: `${on.map((a) => a.name).join(", ")}.`, run: () => run("stop", group),
+      })}><Square />Tout arrêter</Button>}
+      {on.length < all.length && <Button size="sm" variant="ghost" disabled={busy} aria-label={`Tout démarrer dans ${group}`} onClick={() => run("start", group)}><Play className="text-gold" />Tout démarrer</Button>}
+    </span>
   );
 }
 
@@ -186,6 +214,7 @@ function Item({ card, app, gpus, busy, selected, act, select, edit, classify }: 
       <button type="button" onClick={select} aria-current={selected || undefined} className="max-w-full text-left font-medium break-words after:absolute after:inset-0">{app.name}</button>
       <p className={cn("text-sm", STATES[app.state].text)}>{STATES[app.state].label}</p>
       {on && <p className="text-sm text-muted-foreground tabular-nums">CPU {percent(app.cpu)}, {gpus.filter((g) => g.per_app).map((g) => `GPU ${g.short} ${percent(gpuOf(app, g))}, `)}{bytes(app.memory)}</p>}
+      {app.git && <p className="flex items-center gap-1.5 text-sm text-muted-foreground"><GitBranch className="size-3.5 shrink-0" aria-hidden /><span className="min-w-0 truncate" title={gitText(app.git)}>{gitText(app.git)}</span></p>}
       <Hints app={app} />
     </div>
   );

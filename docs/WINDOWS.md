@@ -44,6 +44,7 @@ puis, dans PowerShell, `wsl --shutdown`, et rouvrir Ubuntu.
 - **Seul Ubuntu est visible :** ni les programmes Windows, ni leurs ports, ni leur consommation. Processeur et mémoire sont ceux de la machine WSL.
 - **Disque :** la taille affichée est celle du disque virtuel, pas l'espace libre réel de Windows.
 - **GPU :** l'usage ne sera sans doute pas affiché, les cartes n'apparaissant pas comme sur un vrai PC Linux. Elles peuvent quand même servir aux calculs (PyTorch avec CUDA sur NVIDIA).
+- **Alertes de plantage :** pas de notification du bureau sans `notify-send` configuré ; l'état « Arrêtée sur une erreur » s'affiche quand même.
 - **Services système :** les boutons ont besoin d'une fenêtre de mot de passe, absente de WSL. Utiliser `sudo systemctl start mysql` dans le terminal.
 
 ## En cas de problème

@@ -11,11 +11,16 @@
 
 ## Ce qu'on peut faire
 
-- **Apps :** démarrer, relancer, arrêter, lire le journal, installer les dépendances.
+- **Apps :** démarrer, relancer, arrêter, lire le journal, voir la branche git et les modifications.
+- **Ajout rapide :** choisir un dossier suffit, Settinger propose le nom, la commande et le port (Node, Python, Flutter, Laravel, Docker Compose).
+- **Démarrage groupé :** lancer toute une catégorie, chaque app attendant que ses besoins soient prêts.
+- **Alerte :** une notification du bureau quand une app s'arrête sur une erreur.
 - **Rangement :** catégories à renommer, ordonner et remplir comme on veut, affichage en liste ou en cartes.
 - **Services et ports :** MySQL, PostgreSQL, Docker… et ce qui occupe chaque port.
 - **Ressources :** processeur, mémoire et chaque GPU, au total et par programme.
-- **Packages :** installer et désinstaller par groupes les packages Python d'un projet `uv`.
+- **Packages :** le poids des dépendances de chaque projet npm, pnpm, Yarn, Bun, Python et Flutter, package par package. En ajouter, en retirer, supprimer celles des projets oubliés et vider les caches.
+
+![Poids des dépendances de chaque projet](docs/images/packages.png)
 
 ![Consommation de la machine et de chaque programme](docs/images/ressources.png)
 
@@ -61,7 +66,9 @@ Node.js n'est pas nécessaire : l'interface compilée est dans `dist/`.
       "apps": []
     }
 
-- `packages_project` : dossier contenant un `pyproject.toml` géré par `uv` (facultatif).
+- `packages_project` : projet Python toujours analysé, même hors des dossiers ci-dessous (facultatif).
+- `scan_roots` : dossiers où chercher les projets, `["~/Documents/GitHub"]` par défaut. Réglable depuis la page Packages.
+- `alerts` : `false` pour ne plus être prévenu des plantages.
 - `services` : services système affichés. Seuls ceux-là peuvent être pilotés.
 - `apps` : à remplir depuis la page, avec « Ajouter une app ».
 
@@ -87,6 +94,8 @@ Utilisé sous Ubuntu 24.04. Pas encore testé en conditions réelles : Windows a
 ## Modifier
 
 - `settinger.py` : serveur, bibliothèque standard de Python uniquement.
+- `projets.py` : recherche des projets, poids des dépendances, détection des commandes, état git. Lecture seule.
+- `alerte.sh` : notification quand une app s'arrête sur une erreur.
 - `mesures.py` : processeur, GPU et mémoire par processus (en pause quand aucune page n'est ouverte). GPU Intel et AMD par `/proc`, NVIDIA par `nvidia-smi`.
 - `ui/` : interface React, Tailwind et shadcn/ui. Couleurs dans `ui/src/index.css`.
 - `dist/` : interface compilée. À recompiler et à enregistrer dans git avec chaque changement de `ui/`.

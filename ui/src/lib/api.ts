@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type AppState = "running" | "external" | "starting" | "failed" | "stopped" | "installing";
+export type Git = { branch: string; changes: number; ahead: number; behind: number };
 export type LocalApp = {
   id: string; name: string; cwd: string; cmd: string; port: number | null; state: AppState; ports: number[];
-  count: number; group: string; category: string | null; memory: number; cpu: number | null; gpu: Record<string, number>; uptime: number | null; install: boolean; manager: string | null; install_failed: boolean; taken: boolean;
+  count: number; group: string; category: string | null; needs: string[]; git: Git | null; memory: number; cpu: number | null; gpu: Record<string, number>; uptime: number | null; install: boolean; manager: string | null; install_failed: boolean; taken: boolean;
 };
 export type OtherPort = { port: number; cmd: string; cwd: string; public: boolean };
 export type Service = { name: string; active: boolean; desc: string };
@@ -12,13 +13,28 @@ export type Gpu = { id: string; name: string; short: string; measured: boolean; 
 export type Machine = { mem_total: number; mem_free: number; disk_total: number; disk_free: number; cpu: number | null; gpus: Gpu[]; cores: number };
 export type Program = { name: string; kind: "app" | "program" | "system"; count: number; cpu: number | null; gpu: Record<string, number>; memory: number };
 export type Resources = { machine: Machine; programs: Program[] };
-export type Status = { apps: LocalApp[]; categories: string[]; others: OtherPort[]; services: Service[]; machine: Machine };
+export type Status = { apps: LocalApp[]; categories: string[]; others: OtherPort[]; services: Service[]; machine: Machine; series: Series };
+/** Démarrage ou arrêt de plusieurs apps dans l'ordre. */
+export type Series = { id: number; running: boolean; title: string; step: string; errors: string[] };
+export type Detected = { exists: boolean; name: string; choices: { cmd: string; port: number | null }[] };
 export type Pack = { name: string; version: string | null; size: number };
 export type Group = { name: string; packages: Pack[]; installed: boolean; includes: string[] };
 export type Packages = {
   project: string; base: Pack[]; groups: Group[]; total: number; size: number; free: number;
-  job: { running: boolean; title: string; log: string; ok: boolean | null };
+  job: Job;
 };
+export type Job = { running: boolean; title: string; log: string; ok: boolean | null };
+export type Kind = "node" | "python" | "flutter";
+export const KINDS: Record<Kind, string> = { node: "Node", python: "Python", flutter: "Flutter" };
+/** `free` : place rendue si on supprime, plus petite que `size` quand des fichiers sont partagés. */
+export type Artifact = { path: string; what: string; size: number; free: number };
+export type DiskProject = { path: string; name: string; kinds: Kind[]; artifacts: Artifact[]; modified: number; size: number; free: number };
+export type Disk = {
+  scanning: boolean; at: number; projects: DiskProject[]; roots: string[]; free: number; job: Job;
+  caches: { id: string; name: string; path: string; size: number; clean: boolean }[];
+};
+export type Section = { kind: Kind; tool: string; available: boolean; packages: (Pack & { direct: boolean; dev: boolean })[] };
+export type Project = { path: string; name: string; sections: Section[]; artifacts: Artifact[]; groups: boolean; free: number; job: Job };
 
 export async function api<T = { ok: true }>(url: string, body?: object): Promise<T> {
   let r: Response;
@@ -69,6 +85,12 @@ export const isOn = (a: LocalApp) => a.state === "running" || a.state === "exter
 export const shortPath = (p: string) => p.replace(/^\/home\/[^/]+/, "~");
 export const bytes = (n: number) =>
   n >= 1e9 ? `${(n / 1e9).toFixed(1).replace(".", ",")} Go` : n > 0 && n < 1e6 ? "< 1 Mo" : `${Math.round(n / 1e6)} Mo`;
+/** « Modifié il y a 3 mois », à partir d'une date en secondes. */
+export const ago = (at: number) => {
+  const d = Math.floor((Date.now() / 1000 - at) / 86400);
+  return !at ? "" : d < 1 ? "Modifié aujourd'hui" : d < 2 ? "Modifié hier" : d < 60 ? `Modifié il y a ${d} jours` : d < 730 ? `Modifié il y a ${Math.floor(d / 30)} mois` : `Modifié il y a ${Math.floor(d / 365)} ans`;
+};
+export const gitText = (g: Git) => [g.branch, g.changes && `${g.changes} ${g.changes > 1 ? "modifications" : "modification"}`, g.ahead && `${g.ahead} à envoyer`, g.behind && `${g.behind} à récupérer`].filter(Boolean).join(", ");
 export const percent = (n: number | null) =>
   n == null ? "–" : n > 0 && n < 1 ? "< 1 %" : `${Math.round(n)} %`;
 /** Usage d'une carte par une app ou un programme (null tant que rien n'est mesuré). */

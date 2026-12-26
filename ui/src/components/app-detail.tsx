@@ -1,14 +1,14 @@
 import { Download, ExternalLink, Pencil, Play, RotateCw, Square, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { bytes, duration, gpuOf, isOn, percent, shortPath, usePoll, type Gpu, type LocalApp } from "@/lib/api";
+import { bytes, duration, gitText, gpuOf, isOn, percent, shortPath, usePoll, type Gpu, type LocalApp } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Log } from "./log";
 import { Plate, STATES } from "./plate";
 
 export type Act = (app: LocalApp, action: "start" | "stop" | "restart" | "delete" | "install") => void;
 
-export function AppDetail({ app, gpus, busy, act, open, edit, close }: {
-  app: LocalApp; gpus: Gpu[]; busy: boolean; act: Act; open: (a: LocalApp) => void; edit: (a: LocalApp) => void; close?: () => void;
+export function AppDetail({ app, needs, gpus, busy, act, open, edit, close }: {
+  app: LocalApp; needs: string; gpus: Gpu[]; busy: boolean; act: Act; open: (a: LocalApp) => void; edit: (a: LocalApp) => void; close?: () => void;
 }) {
   const { data, error } = usePoll<{ text: string }>(`/api/logs?id=${app.id}`, 2000);
   const on = isOn(app);
@@ -44,6 +44,8 @@ export function AppDetail({ app, gpus, busy, act, open, edit, close }: {
         {([
           ["Commande", <code className="font-mono text-[13px]">{app.cmd}</code>],
           ["Dossier", shortPath(app.cwd)],
+          app.git && ["Git", gitText(app.git)],
+          needs && ["Démarre après", needs],
           on && ["Ports", app.ports.join(", ") || "aucun"],
           on && app.uptime != null && ["Depuis", duration(app.uptime)],
           on && ["Processeur", percent(app.cpu)],
