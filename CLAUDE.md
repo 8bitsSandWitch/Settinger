@@ -19,7 +19,7 @@ Pièges connus :
 - Suppression de fichiers : tout passe par `clean()` et `projets.recreable()`. Ne pas ajouter d'autre chemin, et garder les tests de `tests/test_projets.py`.
 - Clés SSH : ne jamais lire ni renvoyer une clé privée. `~/.ssh/config` ne se modifie que par `acces.ecrire_config()`, qui vérifie et sauvegarde.
 - Secrets : aucune valeur de `.env` ni variable d'environnement de conteneur ne doit sortir du serveur. Docker : ne pas ajouter de suppression de volume.
-- `partage.py` est le seul programme visible du réseau : garder la lecture stricte des requêtes, le code et `BindsTo`. Ne jamais partager un tunnel ni Settinger.
+- `partage.py` est le seul programme visible du réseau : garder la lecture stricte des requêtes, le code et `BindsTo`. Ne jamais partager un tunnel ni Settinger, ici comme par un tunnel inversé (`check_target`).
 - `bases.py` : pour changer la version d'Adminer, changer aussi `EMPREINTE` et refaire un essai avec une vraie base.
 - pnpm partage ses fichiers par des liens : la place rendue est plus petite que la taille affichée.
 - Lire tous les compteurs du processeur d'un trait, sinon les pourcentages sont faux.

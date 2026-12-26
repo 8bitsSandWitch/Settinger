@@ -8,7 +8,7 @@ export type LocalApp = {
   id: string; name: string; cwd: string; cmd: string; port: number | null; state: AppState; ports: number[]; schemes: Record<number, Scheme>;
   /** `web` : s'ouvre dans un navigateur. `why` : raison du dernier échec. */
   /** `reverse` : l'app du port `local` de ce PC est joignable sur le port `remote` du serveur. */
-  tunnel: { alias: string; host: string; remote: number; local: number; reverse: boolean; web: boolean; explore: boolean; why: string | null } | null;
+  tunnel: { alias: string; host: string; remote: number; local: number; reverse: boolean; app?: string; web: boolean; explore: boolean; why: string | null } | null;
   /** `exposed` : ports que l'app ouvre elle-même à tout le réseau, sans code. */
   share: Share | null; exposed: number[];
   count: number; group: string; category: string | null; needs: string[]; git: Git | null; memory: number; cpu: number | null; gpu: Record<string, number>; uptime: number | null; install: boolean; manager: string | null; install_failed: boolean; taken: boolean;

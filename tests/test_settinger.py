@@ -129,13 +129,24 @@ class TunnelInverse(unittest.TestCase):
         self.assertIn("port 3000", settinger.tunnel_info(self.APP, "running", {})["why"])
         self.assertIsNone(settinger.tunnel_info(self.APP, "stopped", {})["why"])
 
-    def test_jamais_settinger(self):
-        t = self.APP["tunnel"]
-        settinger.tunnel_port(t, None, [{"port": 3000, "cwd": "/tmp"}])
-        with self.assertRaises(settinger.Erreur):
-            settinger.tunnel_port({**t, "local": settinger.PORT}, None, [])
-        with self.assertRaises(settinger.Erreur):
-            settinger.tunnel_port(t, None, [{"port": 3000, "cwd": str(settinger.ICI / "ui")}])
+    def test_app_visee(self):
+        t = {**self.APP["tunnel"], "app": "b"}
+        app = {"id": "b", "name": "B", "cwd": "/tmp", "port": 3000}
+        self.assertEqual(settinger.shared_app(t, [app]), app)
+        for bad, apps in (({}, []), ({"local": settinger.PORT}, [app]), ({}, [{**app, "tunnel": {"alias": "a"}}]), ({}, [{**app, "cwd": str(settinger.ICI / "ui")}])):
+            with self.subTest(bad=bad, apps=apps), self.assertRaises(settinger.Erreur):
+                settinger.shared_app({**t, **bad}, apps)
+
+    def test_programme_qui_repond_vraiment(self):
+        app = {"id": "b", "name": "B"}
+        mine = {"cwd": "/tmp", "argv": ["python3", "-m", "http.server"], "cgroup": settinger.unit("b")}
+        ports = {3000: {"pids": {1}}}
+        settinger.check_target(app, 3000, ports, {1: mine})
+        for p, procs in (({}, {1: mine}), (ports, {}), (ports, {1: {**mine, "cgroup": settinger.unit("autre")}}),  # rien, autre compte, autre app
+                         (ports, {1: {**mine, "cwd": str(settinger.ICI / "ui")}}), (ports, {1: {**mine, "argv": ["python3", str(settinger.ICI / "settinger.py")]}}),
+                         (ports, {1: mine, 2: {**mine, "cwd": str(settinger.ICI)}})):
+            with self.subTest(procs), self.assertRaises(settinger.Erreur):
+                settinger.check_target(app, 3000, p, procs)
 
 
 class Services(unittest.TestCase):

@@ -172,12 +172,31 @@ def save_app(d):
         save(cfg)
 
 
-def tunnel_port(tunnel, local, apps):
-    """Settinger lance des commandes : elle ne doit jamais devenir joignable depuis un serveur."""
-    port = tunnel.get("local") or local
-    if port == PORT:
-        raise Erreur(f"Le port {port} est celui de Settinger.")
-    if tunnel.get("reverse") and any(a["port"] == port and Path(a["cwd"]).expanduser().resolve().is_relative_to(ICI) for a in apps):
+def ours(p):
+    """Programme lancé depuis le dossier de Settinger, ou qui en exécute un fichier."""
+    return any(Path(x).is_absolute() and Path(x).resolve().is_relative_to(ICI) for x in (p["cwd"], *p["argv"]))
+
+
+def shared_app(tunnel, apps):
+    """App visée par un tunnel inversé. Settinger et les tunnels ne doivent jamais devenir joignables depuis un serveur."""
+    app = next((a for a in apps if a["id"] == tunnel["app"]), None)
+    if not app:
+        raise Erreur("Choisis l'app à rendre visible.")
+    if app.get("tunnel"):
+        raise Erreur("Un tunnel ne se partage pas : il mène à un serveur privé.")
+    if tunnel["local"] == PORT or Path(app["cwd"]).expanduser().resolve().is_relative_to(ICI):
+        raise Erreur("Settinger ne se partage pas : elle peut lancer des commandes sur ce PC.")
+    return app
+
+
+def check_target(app, port, ports, procs):
+    """Le port annoncé ne suffit pas : c'est bien cette app, lancée ici, qui doit répondre."""
+    pids = ports.get(port, {"pids": set()})["pids"]
+    if not pids:
+        raise Erreur(f"Rien ne répond sur le port {port}. Démarre d'abord {app['name']}.")
+    if not all(p in procs and unit(app["id"]) in procs[p]["cgroup"] for p in pids):
+        raise Erreur(f"Le port {port} est utilisé par un autre programme que {app['name']}, ou l'app a été lancée depuis un terminal. Relance-la ici.")
+    if any(ours(p) for p in procs.values() if unit(app["id"]) in p["cgroup"]):
         raise Erreur("Settinger ne se partage pas : elle peut lancer des commandes sur ce PC.")
 
 
@@ -188,7 +207,10 @@ def save_tunnel(d):
         raise Erreur("Donne un nom au tunnel.")
     hosts = acces.serveurs(acces.lire_config())
     tunnel, local = acces.verifier_tunnel(d, hosts)
-    tunnel_port(tunnel, local, load()["apps"])
+    if tunnel.get("reverse"):
+        shared_app(tunnel, load()["apps"])
+    elif local == PORT:
+        raise Erreur(f"Le port {local} est celui de Settinger.")
     new = {"name": name, "cwd": str(HOME), "cmd": acces.commande_tunnel(tunnel, local, hosts), "port": local, "tunnel": tunnel}
     with config_lock:
         cfg = load()
@@ -218,7 +240,7 @@ def tunnel_info(app, state, ports=()):
     here = not t.get("reverse")
     why = reasons.get(app["id"])
     if not here and state == "running" and t["local"] not in ports:
-        why = f"Rien ne répond sur le port {t['local']} de ce PC. Démarre l'app."
+        why = f"L'app ne répond plus sur le port {t['local']}. Relance-la, puis redémarre le tunnel."
     return {"reverse": False, "local": app["port"], **t, "web": here and t["remote"] not in acces.SANS_PAGE, "explore": here and t["remote"] in bases.BASES, "why": why}
 
 
@@ -508,13 +530,13 @@ def resources():
     return {"machine": st["machine"], "programs": rows}
 
 
-def launch(app, u, title, cmd, alert=False):
+def launch(app, u, title, cmd, alert=False, extra=()):
     run("systemctl", "--user", "reset-failed", u)
     # même étiquette pour l'app et son installation : un seul journal
     r = run("systemd-run", "--user", f"--unit={u}", f"--description={title}",
             f"--working-directory={app['cwd']}", "-p", "TimeoutStopSec=10", "-p", "Type=exec",
             "-p", f"SyslogIdentifier={unit(app['id'])}", "-E", f"PATH={LOGIN_PATH}",
-            "-E", "PYTHONUNBUFFERED=1",
+            "-E", "PYTHONUNBUFFERED=1", *extra,
             *(["-p", f"ExecStopPost={ICI / 'alerte.sh'}", "-E", f"SETTINGER_ID={PREFIX}{app['id']}",
                "-E", f"SETTINGER_NOM={app['name']}"] if alert else []),
             "--", "/bin/bash", "-c", cmd)
@@ -571,14 +593,20 @@ def start(app):
         raise Erreur(f"Le port {app['port']} est déjà occupé. Arrête d'abord ce qui l'utilise.")
     if not Path(app["cwd"]).is_dir():
         raise Erreur(f"Dossier introuvable : {app['cwd']}")
+    bound = ()
     if app.get("tunnel"):  # réécrite à chaque fois : le serveur a pu être retiré ou renommé
-        tunnel_port(app["tunnel"], app["port"], load()["apps"])
+        if app["tunnel"].get("reverse"):
+            target = shared_app(app["tunnel"], load()["apps"])
+            check_target(target, app["tunnel"]["local"], listeners(), processes())
+            # si l'app s'arrête, le tunnel aussi : un autre programme pourrait reprendre son port.
+            # SIGKILL : ssh sort en erreur sur SIGTERM, l'arrêt passerait pour une panne.
+            bound = ("-p", f"BindsTo={unit(target['id'])}", "-p", f"After={unit(target['id'])}", "-p", "KillSignal=SIGKILL", "-p", "SuccessExitStatus=SIGKILL")
         app = {**app, "cmd": acces.commande_tunnel(app["tunnel"], app["port"], acces.serveurs(acces.lire_config()))}
         reasons.pop(app["id"], None)
     check_command(app)
     run("systemctl", "--user", "reset-failed", install_unit(app["id"]))
     mark(app).unlink(missing_ok=True)
-    launch(app, unit(app["id"]), f"Settinger : {app['name']}", app["cmd"], alert=load().get("alerts", True))
+    launch(app, unit(app["id"]), f"Settinger : {app['name']}", app["cmd"], alert=load().get("alerts", True), extra=bound)
 
 
 def stop(app):

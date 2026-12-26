@@ -363,7 +363,7 @@ def verifier_tunnel(d, hosts):
         return int(v)
 
     if d.get("reverse"):
-        return {"alias": alias, "host": "localhost", "remote": port("remote", 1024, "Le port du serveur"), "reverse": True, "local": port("local", 1, "Le port de l'app")}, None
+        return {"alias": alias, "host": "localhost", "remote": port("remote", 1024, "Le port du serveur"), "reverse": True, "local": port("local", 1, "Le port de l'app"), "app": str(d.get("app") or "")}, None
     remote = port("remote", 1, "Le port du serveur")
     return {"alias": alias, "host": target, "remote": remote}, port("local", 1024, "Le port de ce PC")
 
