@@ -174,7 +174,8 @@ def save_app(d):
 
 def ours(p):
     """Programme lancé depuis le dossier de Settinger, ou qui en exécute un fichier."""
-    return any(Path(x).is_absolute() and Path(x).resolve().is_relative_to(ICI) for x in (p["cwd"], *p["argv"]))
+    words = [w for a in p["argv"] for w in (a, a.partition("=")[2]) if w]  # aussi --option=fichier
+    return any((Path(p["cwd"]) / w).resolve().is_relative_to(ICI) for w in (".", *words))
 
 
 def shared_app(tunnel, apps):
@@ -191,10 +192,10 @@ def shared_app(tunnel, apps):
 
 def check_target(app, port, ports, procs):
     """Le port annoncé ne suffit pas : c'est bien cette app, lancée ici, qui doit répondre."""
-    pids = ports.get(port, {"pids": set()})["pids"]
-    if not pids:
+    e = ports.get(port)
+    if not e:
         raise Erreur(f"Rien ne répond sur le port {port}. Démarre d'abord {app['name']}.")
-    if not all(p in procs and unit(app["id"]) in procs[p]["cgroup"] for p in pids):
+    if e["hidden"] or not all(p in procs and unit(app["id"]) in procs[p]["cgroup"] for p in e["pids"]):
         raise Erreur(f"Le port {port} est utilisé par un autre programme que {app['name']}, ou l'app a été lancée depuis un terminal. Relance-la ici.")
     if any(ours(p) for p in procs.values() if unit(app["id"]) in p["cgroup"]):
         raise Erreur("Settinger ne se partage pas : elle peut lancer des commandes sur ce PC.")
@@ -263,13 +264,16 @@ def processes():
 
 
 def listeners():
-    """{port: {"pids": set, "public": bool}}"""
+    """{port: {"pids": set, "public": bool, "hidden": bool, "v4": bool}}. hidden : une écoute vient d'un programme d'un autre compte."""
     ports = {}
     for line in run("ss", "-ltnpH").stdout.splitlines():
         col = line.split()
         addr, _, port = col[3].rpartition(":")
-        e = ports.setdefault(int(port), {"pids": set(), "public": False})
-        e["pids"].update(int(x) for x in re.findall(r"pid=(\d+)", line))
+        e = ports.setdefault(int(port), {"pids": set(), "public": False, "hidden": False, "v4": False})
+        pids = {int(x) for x in re.findall(r"pid=(\d+)", line)}
+        e["pids"] |= pids
+        e["hidden"] |= not pids
+        e["v4"] |= addr in ("*", "0.0.0.0", "127.0.0.1")
         if addr in ("*", "0.0.0.0", "[::]"):
             e["public"] = True
     return ports
@@ -593,15 +597,17 @@ def start(app):
         raise Erreur(f"Le port {app['port']} est déjà occupé. Arrête d'abord ce qui l'utilise.")
     if not Path(app["cwd"]).is_dir():
         raise Erreur(f"Dossier introuvable : {app['cwd']}")
-    bound = ()
+    bound, here = (), "localhost"
     if app.get("tunnel"):  # réécrite à chaque fois : le serveur a pu être retiré ou renommé
         if app["tunnel"].get("reverse"):
             target = shared_app(app["tunnel"], load()["apps"])
-            check_target(target, app["tunnel"]["local"], listeners(), processes())
+            ports = listeners()
+            check_target(target, app["tunnel"]["local"], ports, processes())
+            here = "127.0.0.1" if ports[app["tunnel"]["local"]]["v4"] else "[::1]"  # l'adresse vérifiée, pas « localhost »
             # si l'app s'arrête, le tunnel aussi : un autre programme pourrait reprendre son port.
             # SIGKILL : ssh sort en erreur sur SIGTERM, l'arrêt passerait pour une panne.
             bound = ("-p", f"BindsTo={unit(target['id'])}", "-p", f"After={unit(target['id'])}", "-p", "KillSignal=SIGKILL", "-p", "SuccessExitStatus=SIGKILL")
-        app = {**app, "cmd": acces.commande_tunnel(app["tunnel"], app["port"], acces.serveurs(acces.lire_config()))}
+        app = {**app, "cmd": acces.commande_tunnel(app["tunnel"], app["port"], acces.serveurs(acces.lire_config()), here)}
         reasons.pop(app["id"], None)
     check_command(app)
     run("systemctl", "--user", "reset-failed", install_unit(app["id"]))
@@ -1316,6 +1322,7 @@ def share_action(d):
     port = app["port"] if app["port"] in now["ports"] else next(iter(now["ports"]), None)
     if now["state"] != "running" or not port:
         raise Erreur("Démarre l'app avant de la partager.")
+    check_target(app, port, listeners(), processes())
     kind = probe(port)
     if not kind:
         raise Erreur("L'app ne répond pas sur localhost.")

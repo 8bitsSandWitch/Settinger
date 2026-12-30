@@ -137,13 +137,22 @@ class TunnelInverse(unittest.TestCase):
             with self.subTest(bad=bad, apps=apps), self.assertRaises(settinger.Erreur):
                 settinger.shared_app({**t, **bad}, apps)
 
+    def test_ecoute_d_un_autre_compte(self):
+        out = 'LISTEN 0 5 127.0.0.1:3000 0.0.0.0:* users:(("a",pid=7,fd=3))\nLISTEN 0 5 [::1]:3000 [::]:*\nLISTEN 0 5 [::1]:3001 [::]:* users:(("a",pid=7,fd=4))\n'
+        with mock.patch.object(settinger, "run", return_value=mock.Mock(stdout=out)):
+            p = settinger.listeners()
+        self.assertEqual([(p[n]["hidden"], p[n]["v4"]) for n in (3000, 3001)], [(True, True), (False, False)])
+
     def test_programme_qui_repond_vraiment(self):
         app = {"id": "b", "name": "B"}
         mine = {"cwd": "/tmp", "argv": ["python3", "-m", "http.server"], "cgroup": settinger.unit("b")}
-        ports = {3000: {"pids": {1}}}
+        ports = {3000: {"pids": {1}, "hidden": False}}
         settinger.check_target(app, 3000, ports, {1: mine})
         for p, procs in (({}, {1: mine}), (ports, {}), (ports, {1: {**mine, "cgroup": settinger.unit("autre")}}),  # rien, autre compte, autre app
                          (ports, {1: {**mine, "cwd": str(settinger.ICI / "ui")}}), (ports, {1: {**mine, "argv": ["python3", str(settinger.ICI / "settinger.py")]}}),
+                         (ports, {1: {**mine, "cwd": str(settinger.ICI.parent), "argv": ["python3", f"{settinger.ICI.name}/settinger.py"]}}),
+                         (ports, {1: {**mine, "argv": ["vite", f"--config={settinger.ICI}/ui/vite.config.ts"]}}),
+                         ({3000: {"pids": {1}, "hidden": True}}, {1: mine}),  # un autre compte écoute aussi
                          (ports, {1: mine, 2: {**mine, "cwd": str(settinger.ICI)}})):
             with self.subTest(procs), self.assertRaises(settinger.Erreur):
                 settinger.check_target(app, 3000, p, procs)

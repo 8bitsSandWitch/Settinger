@@ -26,7 +26,7 @@ Projet personnel : les réponses se font selon disponibilité. Seule la dernièr
 - Un tunnel inversé demande au serveur de n'écouter que sur son `127.0.0.1`, et se coupe quand l'app s'arrête. Au démarrage, Settinger vérifie que c'est bien l'app choisie qui répond sur ce port, et refuse les tunnels et elle-même. Tout compte du serveur peut alors ouvrir l'app, sans code. Si l'administrateur a réglé `GatewayPorts yes`, le serveur ignore cette demande et ouvre le port à tout son réseau.
 - Fichiers `.env` : le serveur n'envoie à la page que le nom des variables et leur état, jamais une valeur.
 - Docker : les variables d'environnement des conteneurs ne sont pas lues. Un volume n'est jamais supprimé, une image utilisée non plus.
-- Partage d'une app : un programme séparé écoute sur une seule adresse, pour une durée limitée, et s'arrête avec l'app. Il demande un code à 6 chiffres et se coupe après 10 erreurs. Les tunnels et Settinger elle-même ne se partagent pas.
+- Partage d'une app : même vérification que pour un tunnel inversé. Un programme séparé écoute sur une seule adresse, pour une durée limitée, et s'arrête avec l'app. Il demande un code à 6 chiffres et se coupe après 10 erreurs. Les tunnels et Settinger elle-même ne se partagent pas.
 - Adminer : version fixe, vérifiée par son empreinte SHA-256, accessible seulement depuis ce PC et par le bouton « Explorer ». Settinger ne voit ni ne garde les mots de passe des bases.
 
 ## Limites connues

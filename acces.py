@@ -368,10 +368,10 @@ def verifier_tunnel(d, hosts):
     return {"alias": alias, "host": target, "remote": remote}, port("local", 1024, "Le port de ce PC")
 
 
-def commande_tunnel(tunnel, local, hosts):
+def commande_tunnel(tunnel, local, hosts, here="localhost"):
     """Le tunnel n'écoute que sur ce PC (inversé : que sur le serveur), ne demande jamais rien et n'accepte pas un serveur inconnu."""
     tunnel, local = verifier_tunnel(tunnel if tunnel.get("reverse") else {**tunnel, "local": local}, hosts)
-    way = ["-R", f"127.0.0.1:{tunnel['remote']}:localhost:{tunnel['local']}"] if tunnel.get("reverse") else ["-L", f"127.0.0.1:{local}:{tunnel['host']}:{tunnel['remote']}"]
+    way = ["-R", f"127.0.0.1:{tunnel['remote']}:{here}:{tunnel['local']}"] if tunnel.get("reverse") else ["-L", f"127.0.0.1:{local}:{tunnel['host']}:{tunnel['remote']}"]
     cmd, _ = commande(tunnel["alias"], hosts, "-N", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ExitOnForwardFailure=yes",
                       "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30", *way)
     return "exec " + shlex.join(cmd)
